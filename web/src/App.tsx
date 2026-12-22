@@ -1,0 +1,272 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { DieInstance, GameAction, GameState } from 'kcd-dice-core';
+import { ArrowDownToLine, ArrowLeft, Copy, Dices, LogIn, RotateCw, ShieldAlert, Swords, Users, Wifi, WifiOff } from 'lucide-react';
+
+const API = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/$/, '');
+const BOT = import.meta.env.VITE_BOT_USERNAME;
+const tg = window.Telegram?.WebApp;
+
+type Room = {
+  code: string;
+  status: 'waiting' | 'active' | 'finished';
+  game_state: GameState | null;
+  players: { id: string; name: string }[];
+};
+
+type ServerMessage =
+  | { type: 'ROOM_UPDATED'; room: Room }
+  | { type: 'GAME_UPDATED'; state: GameState; events: unknown[] };
+
+function authHeaders(): HeadersInit {
+  return { 'Content-Type': 'application/json', Authorization: `tma ${tg?.initData ?? ''}` };
+}
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API}${path}`, { ...init, headers: { ...authHeaders(), ...init?.headers } });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.message || body.error || `Request failed: ${response.status}`);
+  return body as T;
+}
+
+function Face({ value }: { value: number }) {
+  return <span className={`pip-face face-${value}`} aria-label={`Кость: ${value}`}>
+    {Array.from({ length: value }, (_, i) => <i key={i} />)}
+  </span>;
+}
+
+function Die({ die, selected, rolling, onClick }: {
+  die: DieInstance; selected: boolean; rolling: boolean; onClick: () => void;
+}) {
+  const value = die.value ?? 1;
+  return <button
+    type="button"
+    className={`die-shell ${selected ? 'is-selected' : ''} ${rolling ? 'is-rolling' : ''} ${die.status === 'held' ? 'is-held' : ''}`}
+    onClick={onClick}
+    disabled={die.status !== 'rolled'}
+    aria-pressed={selected}
+  >
+    <span className="die-cube">
+      <span className="die-face die-front"><Face value={value} /></span>
+      <span className="die-face die-top"><Face value={((value + 1) % 6) + 1} /></span>
+      <span className="die-face die-side"><Face value={((value + 3) % 6) + 1} /></span>
+    </span>
+    {selected && <span className="die-check">✓</span>}
+  </button>;
+}
+
+export default function App() {
+  const [room, setRoom] = useState<Room | null>(null);
+  const [game, setGame] = useState<GameState | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [rolling, setRolling] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [connected, setConnected] = useState(false);
+  const [roomInput, setRoomInput] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const me = useMemo(() => {
+    try {
+      const raw = new URLSearchParams(tg?.initData ?? '').get('user');
+      return raw ? JSON.parse(raw) as { id: number; first_name?: string } : null;
+    } catch { return null; }
+  }, []);
+  const myId = me ? `tg:${me.id}` : '';
+  const activePlayer = game?.players[game.activePlayerIndex];
+  const isMyTurn = !!game && activePlayer?.id === myId;
+  const rolledDice = game?.turn.dice.filter(d => d.status === 'rolled') ?? [];
+  const selectedPoints = selected.length;
+  const canSelect = game?.status === 'awaiting_decision' && isMyTurn;
+
+  const acceptRoom = useCallback((next: Room) => {
+    setRoom(next);
+    setGame(next.game_state);
+    setSelected([]);
+  }, []);
+
+  const loadRoom = useCallback(async (code: string) => {
+    const next = await api<Room>(`/api/rooms/${encodeURIComponent(code)}`);
+    acceptRoom(next);
+  }, [acceptRoom]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const startParam = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('tgWebAppStartParam')
+      || params.get('startapp');
+    const code = (startParam || '').toUpperCase();
+    if (code && /^[A-F0-9]{10}$/.test(code)) void loadRoom(code).catch(e => setError(e.message));
+  }, [loadRoom]);
+
+  useEffect(() => {
+    if (!room?.code || !tg?.initData) return;
+    let socket: WebSocket | undefined;
+    let stopped = false;
+    let retry: number | undefined;
+    const connect = async () => {
+      try {
+        const { ticket } = await api<{ ticket: string }>('/api/ws-ticket', { method: 'POST' });
+        if (stopped) return;
+        const wsBase = API.replace(/^http/, 'ws');
+        socket = new WebSocket(`${wsBase}/ws/rooms/${room.code}?ticket=${encodeURIComponent(ticket)}`);
+        socket.onopen = () => setConnected(true);
+        socket.onclose = () => {
+          setConnected(false);
+          if (!stopped) retry = window.setTimeout(connect, 1800);
+        };
+        socket.onerror = () => setConnected(false);
+        socket.onmessage = event => {
+          const message = JSON.parse(event.data) as ServerMessage;
+          if (message.type === 'ROOM_UPDATED') acceptRoom(message.room);
+          if (message.type === 'GAME_UPDATED') {
+            setGame(message.state);
+            setRoom(current => current ? { ...current, status: message.state.status === 'finished' ? 'finished' : 'active', game_state: message.state } : current);
+            setSelected([]);
+          }
+        };
+      } catch {
+        if (!stopped) retry = window.setTimeout(connect, 2500);
+      }
+    };
+    void connect();
+    return () => {
+      stopped = true;
+      if (retry) window.clearTimeout(retry);
+      socket?.close();
+    };
+  }, [room?.code, acceptRoom]);
+
+  const runAction = async (action: GameAction, animate = false) => {
+    if (!room || busy) return;
+    setBusy(true);
+    setError('');
+    if (animate) {
+      setRolling(true);
+      tg?.HapticFeedback?.impactOccurred('medium');
+    }
+    try {
+      const result = await api<{ state: GameState; events: unknown[] }>(`/api/rooms/${room.code}/actions`, {
+        method: 'POST', body: JSON.stringify(action),
+      });
+      if (animate) await new Promise(resolve => window.setTimeout(resolve, 850));
+      setGame(result.state);
+      setRoom(current => current ? { ...current, status: result.state.status === 'finished' ? 'finished' : 'active', game_state: result.state } : current);
+      setSelected([]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось выполнить действие');
+    } finally {
+      setRolling(false);
+      setBusy(false);
+    }
+  };
+
+  const createRoom = async () => {
+    setBusy(true); setError('');
+    try {
+      const created = await api<Room>('/api/rooms', { method: 'POST' });
+      acceptRoom(created);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Ошибка создания комнаты'); }
+    finally { setBusy(false); }
+  };
+
+  const joinRoom = async (code: string) => {
+    setBusy(true); setError('');
+    try {
+      const joined = await api<Room>(`/api/rooms/${encodeURIComponent(code.toUpperCase())}/join`, { method: 'POST' });
+      acceptRoom(joined);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось войти в комнату'); }
+    finally { setBusy(false); }
+  };
+
+  const inviteUrl = room ? `https://t.me/${BOT || 'YOUR_BOT'}?startapp=${room.code}` : '';
+  const copyInvite = async () => {
+    try { await navigator.clipboard.writeText(inviteUrl); setNotice('Ссылка скопирована'); }
+    catch { setNotice(inviteUrl); }
+  };
+
+  const toggleDie = (die: DieInstance) => {
+    if (!canSelect || die.status !== 'rolled') return;
+    setSelected(current => current.includes(die.id) ? current.filter(id => id !== die.id) : [...current, die.id]);
+  };
+
+  if (!tg?.initData) {
+    return <main className="app-frame">
+      <header className="brand"><div className="brand-mark"><Dices /></div><div><span className="eyebrow">A GAME OF CHANCE</span><h1>TAVERN DICE</h1></div></header>
+      <section className="welcome-panel">
+        <div className="ornament">✦　✦　✦</div>
+        <h2>Вход только через Telegram</h2>
+        <p>Открой игру из Telegram Mini App — так мы сможем безопасно определить игроков и синхронизировать партию.</p>
+        <span className="small-note"><ShieldAlert size={15} /> Telegram WebApp initData не найден</span>
+      </section>
+    </main>;
+  }
+
+  return <main className="app-frame">
+    <header className="topbar">
+      <div className="brand"><div className="brand-mark"><Dices /></div><div><span className="eyebrow">A GAME OF CHANCE</span><h1>TAVERN DICE</h1></div></div>
+      <div className={`connection ${connected ? 'online' : ''}`}>{connected ? <Wifi size={14} /> : <WifiOff size={14} />}<span>{connected ? 'LIVE' : 'CONNECTING'}</span></div>
+    </header>
+
+    {!room ? <section className="welcome-panel">
+      <div className="ornament">✦　✦　✦</div>
+      <span className="eyebrow">WELCOME, {me?.first_name?.toUpperCase() || 'TRAVELLER'}</span>
+      <h2>Сыграем партию?</h2>
+      <p>Собери друга за столом. Бросай кости, набирай очки и не жадничай — удача любит смелых.</p>
+      <button className="primary-button wide" onClick={createRoom} disabled={busy}><Users size={18} /> Создать комнату</button>
+      <div className="join-divider"><span>ИЛИ ПРИСОЕДИНИТЬСЯ</span></div>
+      <form className="join-form" onSubmit={e => { e.preventDefault(); if (roomInput.trim()) void joinRoom(roomInput.trim()); }}>
+        <input value={roomInput} onChange={e => setRoomInput(e.target.value.toUpperCase())} placeholder="КОД КОМНАТЫ" maxLength={10} />
+        <button className="secondary-button" disabled={busy || roomInput.trim().length !== 10}><LogIn size={16} /> Войти</button>
+      </form>
+    </section> : <>
+      <section className="room-strip">
+        <div><span className="eyebrow">ROOM</span><strong>{room.code}</strong></div>
+        <button className="icon-button" onClick={copyInvite}><Copy size={16} /> Пригласить</button>
+      </section>
+      <section className="scoreboard">
+        {room.players.map((player, index) => {
+          const state = game?.players.find(p => p.id === player.id);
+          const active = game && game.turn.playerId === player.id && game.status !== 'finished';
+          return <div className={`player-card ${active ? 'active-player' : ''}`} key={player.id}>
+            <div className="player-avatar">{index === 0 ? '♜' : '♞'}</div>
+            <div className="player-meta"><span>{player.name}{player.id === myId ? ' · ВЫ' : ''}</span><strong>{state?.totalScore ?? 0}</strong></div>
+            {active && <span className="turn-tag">ХОД</span>}
+          </div>;
+        })}
+        {room.status === 'waiting' && <div className="waiting-player"><span className="pulse-dot" /> Ждём второго игрока…</div>}
+      </section>
+
+      {game && game.status !== 'finished' ? <>
+        <section className="table-scene">
+          <div className="table-caption"><span>THE OLD BOAR TAVERN</span><span>ХОД {game.turn.turnNumber}</span></div>
+          <div className="table-inlay">
+            <div className="table-message">{isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
+            <div className={`dice-tray ${rolling ? 'tray-rolling' : ''}`}>
+              {game.turn.dice.map(die => <Die key={die.id} die={die} selected={selected.includes(die.id)} rolling={rolling && die.status === 'in_cup'} onClick={() => toggleDie(die)} />)}
+            </div>
+            {game.status === 'awaiting_roll' && <p className="table-hint">{isMyTurn ? 'Все кости готовы к броску' : 'Соперник принимает решение'}</p>}
+            {game.status === 'awaiting_decision' && <p className="table-hint">{isMyTurn ? 'Выбери очковые кости на столе' : 'Ожидаем выбор соперника'}</p>}
+          </div>
+          <div className="table-score"><span>ОЧКИ ЭТОГО ХОДА</span><strong>{game.turn.turnScore.toLocaleString('ru-RU')}</strong></div>
+        </section>
+
+        {isMyTurn && <section className="action-panel">
+          {game.status === 'awaiting_roll' ? <button className="primary-button wide" disabled={busy} onClick={() => void runAction({ type: 'ROLL_DICE' }, true)}><Dices size={20} /> Бросить кости</button> :
+            <div className="action-grid">
+              <button className="secondary-button" disabled={busy || selectedPoints === 0} onClick={() => void runAction({ type: 'KEEP_AND_ROLL', selectedDieIds: selected })}><RotateCw size={17} /> Оставить и бросить</button>
+              <button className="primary-button" disabled={busy || selectedPoints === 0} onClick={() => void runAction({ type: 'KEEP_AND_BANK', selectedDieIds: selected })}><ArrowDownToLine size={17} /> Забрать очки</button>
+            </div>}
+          {game.status === 'awaiting_decision' && <div className="selection-note">Выбрано костей: {selected.length} из {rolledDice.length}. Минимум для записи: {game.config.minBankScore} очков.</div>}
+        </section>}
+      </> : game?.status === 'finished' ? <section className="welcome-panel result-panel">
+        <div className="ornament">✦　✦　✦</div><h2>{game.winnerId === myId ? 'Победа!' : game.isDraw ? 'Ничья!' : 'Партия окончена'}</h2>
+        <p>{game.players.find(p => p.id === game.winnerId)?.name ?? 'Результат партии'}</p>
+        <button className="secondary-button" onClick={() => { setRoom(null); setGame(null); }}>В лобби</button>
+      </section> : null}
+      <div className="bottom-note"><Swords size={14} /> {game?.finalRound ? 'ФИНАЛЬНЫЙ РАУНД' : 'ИГРА ДО 2 000 ОЧКОВ'} <span>·</span> {room.players.length}/2 ИГРОКА</div>
+    </>}
+
+    {error && <div className="toast error-toast" role="alert">{error}</div>}
+    {notice && <button className="toast notice-toast" onClick={() => setNotice('')}>{notice}</button>}
+    <footer>FORTUNE FAVOURS THE BOLD</footer>
+  </main>;
+}
