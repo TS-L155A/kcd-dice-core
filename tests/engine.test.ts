@@ -303,10 +303,10 @@ describe('engine', () => {
     });
 
     expect(() => dispatchWithActor(state, { type: 'ROLL_DICE' }, 'p2')).toThrowError(
-      expect.objectContaining({ code: 'UNAUTHORIZED_ACTION' }),
+      'cannot act during player',
     );
     expect(() => dispatchWithActor(state, { type: 'ROLL_DICE' }, 'missing')).toThrowError(
-      expect.objectContaining({ code: 'UNKNOWN_PLAYER' }),
+      'Unknown actor player id',
     );
   });
 
