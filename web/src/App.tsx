@@ -3,7 +3,7 @@ import type { DieInstance, GameAction, GameState } from 'kcd-dice-core';
 import { ArrowDownToLine, ArrowLeft, Copy, Dices, LogIn, RotateCw, ShieldAlert, Swords, Users, Wifi, WifiOff } from 'lucide-react';
 
 const API = (import.meta.env.VITE_API_URL || window.location.origin).replace(/\/$/, '');
-const BOT = import.meta.env.VITE_BOT_USERNAME;
+const BOT = (import.meta.env.VITE_BOT_USERNAME || 'kcd2_farkle_bot').replace(/^@/, '');
 const tg = window.Telegram?.WebApp;
 
 type Room = {
