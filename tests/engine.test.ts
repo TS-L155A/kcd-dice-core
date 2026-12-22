@@ -293,6 +293,23 @@ describe('engine', () => {
     expect(end.state.finishReason).toBe('score_target');
   });
 
+  it('rejects actions from a non-active or unknown player', () => {
+    const state = createGame({
+      players: [
+        { id: 'p1', name: 'Alice', kind: 'human' },
+        { id: 'p2', name: 'Bob', kind: 'human' },
+      ],
+      startingPlayerIndex: 0,
+    });
+
+    expect(() => dispatchWithActor(state, { type: 'ROLL_DICE' }, 'p2')).toThrowError(
+      expect.objectContaining({ code: 'UNAUTHORIZED_ACTION' }),
+    );
+    expect(() => dispatchWithActor(state, { type: 'ROLL_DICE' }, 'missing')).toThrowError(
+      expect.objectContaining({ code: 'UNKNOWN_PLAYER' }),
+    );
+  });
+
   it('handles forfeit in 2-player and 3-player games', () => {
     const duel = createGame({
       players: [
