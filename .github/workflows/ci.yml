@@ -24,3 +24,13 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+
+      - name: Install server dependencies
+        working-directory: server
+        run: npm install
+      - name: Typecheck server
+        working-directory: server
+        run: npm run typecheck
+      - name: Build server
+        working-directory: server
+        run: npm run build
