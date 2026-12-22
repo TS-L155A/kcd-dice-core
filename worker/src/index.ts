@@ -105,26 +105,33 @@ export class GameRoom {
     if (url.pathname === "/create" && request.method === "POST") {
       const code = url.searchParams.get("code") ?? "";
       if (!id || !/^[A-F0-9]{10}$/.test(code)) return json({ error: "INVALID_CREATE" }, 400);
-      this.sql.exec("INSERT INTO room(code,status,created_at) VALUES(?, 'waiting', ?)", code, new Date().toISOString());
-      this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
+      this.state.storage.transactionSync(() => {
+        this.sql.exec("INSERT INTO room(code,status,created_at) VALUES(?, 'waiting', ?)", code, new Date().toISOString());
+        this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
+      });
       return json(this.snapshot(), 201);
     }
     if (url.pathname === "/ws") return this.connectWebSocket(request);
     if (!id) return json({ error: "UNAUTHORIZED" }, 401);
     if (url.pathname === "/join" && request.method === "POST") {
-      const room = this.room();
-      if (!room) return json({ error: "ROOM_NOT_FOUND" }, 404);
-      if (!this.isMember(id)) {
-        const count = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players").toArray()[0]?.n ?? 0);
-        if (room.status !== "waiting" || count >= 2) return json({ error: "ROOM_UNAVAILABLE" }, 409);
-        this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
-        const players = this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY joined_at").toArray();
-        if (players.length === 2) {
-          const game = createGame({ id: crypto.randomUUID(), players: players.map(p => ({ id: pid(String(p.telegram_id)), name: String(p.display_name), kind: "human" as const })) });
-          this.sql.exec("UPDATE room SET status='active',game_state=?", JSON.stringify(game));
-          for (const event of game.events) this.addEvent(event);
+      const result = this.state.storage.transactionSync(() => {
+        const room = this.room();
+        if (!room) return "not_found" as const;
+        if (!this.isMember(id)) {
+          const count = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players").toArray()[0]?.n ?? 0);
+          if (room.status !== "waiting" || count >= 2) return "unavailable" as const;
+          this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
+          const players = this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY joined_at").toArray();
+          if (players.length === 2) {
+            const game = createGame({ id: crypto.randomUUID(), players: players.map(p => ({ id: pid(String(p.telegram_id)), name: String(p.display_name), kind: "human" as const })) });
+            this.sql.exec("UPDATE room SET status='active',game_state=?", JSON.stringify(game));
+            for (const event of game.events) this.addEvent(event);
+          }
         }
-      }
+        return "ok" as const;
+      });
+      if (result === "not_found") return json({ error: "ROOM_NOT_FOUND" }, 404);
+      if (result === "unavailable") return json({ error: "ROOM_UNAVAILABLE" }, 409);
       this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
       return json(this.snapshot());
     }
@@ -160,17 +167,20 @@ export class GameRoom {
     if (!action || !["ROLL_DICE","KEEP_AND_ROLL","KEEP_AND_BANK","FORFEIT"].includes(action.type)) return json({ error: "INVALID_ACTION" }, 400);
     if ((action.type === "KEEP_AND_ROLL" || action.type === "KEEP_AND_BANK") &&
       (!Array.isArray(action.selectedDieIds) || action.selectedDieIds.length < 1 || action.selectedDieIds.length > 6 || action.selectedDieIds.some(v => typeof v !== "string"))) return json({ error: "INVALID_ACTION" }, 400);
-    const room = this.room();
-    if (!room || room.status !== "active" || !room.game_state) return json({ error: "ROOM_NOT_ACTIVE" }, 409);
     try {
-      const transition = dispatch(JSON.parse(room.game_state) as GameState, action, pid(id));
-      this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(transition.state), transition.state.status === "finished" ? "finished" : "active");
-      for (const event of transition.events) this.addEvent(event);
-      const result = { state: transition.state, events: transition.events };
+      const result = this.state.storage.transactionSync(() => {
+        const room = this.room();
+        if (!room || room.status !== "active" || !room.game_state) throw new Error("ROOM_NOT_ACTIVE");
+        const transition = dispatch(JSON.parse(room.game_state) as GameState, action, pid(id));
+        this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(transition.state), transition.state.status === "finished" ? "finished" : "active");
+        for (const event of transition.events) this.addEvent(event);
+        return { state: transition.state, events: transition.events };
+      });
       this.broadcast({ type: "GAME_UPDATED", ...result });
       return json(result);
     } catch (error) {
       if (error instanceof GameError) return json({ error: error.code, message: error.message }, 400);
+      if (error instanceof Error && error.message === "ROOM_NOT_ACTIVE") return json({ error: error.message }, 409);
       throw error;
     }
   }

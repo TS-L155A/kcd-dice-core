@@ -141,3 +141,8 @@ npm run build       # Сборка пакета в dist/
 - Особые шулерские кости, значки (badges), «Голова дьявола» (джокер).
 - Ставки и экономика.
 - Telegram Bot / Telegram Mini App с использованием этого пакета.
+
+
+## Telegram Mini App hosting
+
+The multiplayer deployment uses Cloudflare Pages for the React/Vite frontend and Cloudflare Workers + Durable Objects for the API and live rooms. Each room owns its SQLite state and WebSocket connections; the TypeScript game engine remains shared from src/. See worker/README.md for setup and deployment. The server/ Fastify + PostgreSQL implementation is retained temporarily as the previous backend reference and is not part of the Cloudflare deployment.
