@@ -12,6 +12,7 @@ if (!botToken) throw new Error('TELEGRAM_BOT_TOKEN is required.');
 
 const app = Fastify({ logger: true });
 const clients = new Map<string, Set<{ send: (data: string) => void; readyState: number }>>();
+const websocketTickets = new Map<string, { telegramUserId: number; expiresAt: number }>();
 
 await app.register(cors, {
   origin: process.env.WEB_APP_ORIGIN?.split(',') ?? false,
@@ -20,7 +21,7 @@ await app.register(websocket);
 
 app.decorateRequest('telegramUser', null);
 app.addHook('preHandler', async (request, reply) => {
-  if (request.url === '/health') return;
+  if (request.url === '/health' || request.url.startsWith('/ws/')) return;
   const authorization = request.headers.authorization;
   const initData = authorization?.startsWith('tma ') ? authorization.slice(4) : '';
   try {
@@ -70,6 +71,13 @@ async function roomSnapshot(code: string) {
 }
 
 app.get('/health', async () => ({ status: 'ok' }));
+
+app.post('/api/ws-ticket', async (request) => {
+  const user = (request as typeof request & { telegramUser: TelegramUser }).telegramUser;
+  const ticket = randomBytes(32).toString('hex');
+  websocketTickets.set(ticket, { telegramUserId: user.id, expiresAt: Date.now() + 60_000 });
+  return { ticket, expiresInSeconds: 60 };
+});
 
 app.post('/api/rooms', async (request, reply) => {
   const user = (request as typeof request & { telegramUser: TelegramUser }).telegramUser;
@@ -196,9 +204,15 @@ app.get('/api/rooms/:code/events', async (request, reply) => {
 });
 
 app.get('/ws/rooms/:code', { websocket: true }, (socket, request) => {
-  const user = (request as typeof request & { telegramUser: TelegramUser }).telegramUser;
   const { code } = z.object({ code: z.string().regex(/^[A-F0-9]{10}$/) }).parse(request.params);
-  void pool.query('SELECT 1 FROM room_players WHERE room_code = $1 AND telegram_id = $2', [code, user.id])
+  const { ticket } = z.object({ ticket: z.string().length(64) }).parse(request.query);
+  const session = websocketTickets.get(ticket);
+  websocketTickets.delete(ticket);
+  if (!session || session.expiresAt < Date.now()) {
+    socket.close(1008, 'Invalid or expired WebSocket ticket');
+    return;
+  }
+  void pool.query('SELECT 1 FROM room_players WHERE room_code = $1 AND telegram_id = $2', [code, session.telegramUserId])
     .then((membership) => {
       if (!membership.rowCount) {
         socket.close(1008, 'Not a room member');
