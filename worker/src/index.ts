@@ -1,0 +1,191 @@
+import { createGame, dispatch, GameError, type GameAction, type GameState } from "../../src/index.ts";
+
+interface Env {
+  ROOMS: DurableObjectNamespace;
+  TELEGRAM_BOT_TOKEN: string;
+  WEB_APP_ORIGIN: string;
+  TELEGRAM_INIT_DATA_MAX_AGE_SECONDS?: string;
+}
+interface TelegramUser { id: number; first_name: string; last_name?: string; username?: string; }
+const json = (data: unknown, status = 200) => Response.json(data, { status });
+const pid = (id: string) => "tg:" + id;
+
+async function sign(keyBytes: Uint8Array, message: string): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
+}
+async function verifyInitData(raw: string, token: string, maxAge: number): Promise<TelegramUser> {
+  const params = new URLSearchParams(raw);
+  const hash = params.get("hash");
+  const date = Number(params.get("auth_date"));
+  const now = Math.floor(Date.now() / 1000);
+  if (!hash || !/^[a-f0-9]{64}$/i.test(hash) || !Number.isInteger(date) || date <= 0 || date > now + 60 || now - date > maxAge) {
+    throw new Error("Invalid or expired Telegram initData.");
+  }
+  const check = [...params.entries()].filter(([key]) => key !== "hash")
+    .sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => key + "=" + value).join("\n");
+  const secret = await sign(new TextEncoder().encode("WebAppData"), token);
+  const expected = await sign(secret, check);
+  const supplied = Uint8Array.from(hash.match(/.{2}/g) ?? [], v => parseInt(v, 16));
+  if (supplied.length !== expected.length || !supplied.every((v, i) => v === expected[i])) throw new Error("Telegram initData signature verification failed.");
+  const rawUser = params.get("user");
+  if (!rawUser) throw new Error("Telegram user is missing.");
+  const user: unknown = JSON.parse(rawUser);
+  if (!user || typeof user !== "object" || !("id" in user) || typeof user.id !== "number" ||
+      !Number.isSafeInteger(user.id) || !("first_name" in user) || typeof user.first_name !== "string") throw new Error("Invalid Telegram user.");
+  return user as TelegramUser;
+}
+function displayName(user: TelegramUser): string { return [user.first_name, user.last_name].filter(Boolean).join(" ").slice(0, 80) || "Игрок"; }
+function newCode(): string {
+  return [...crypto.getRandomValues(new Uint8Array(5))].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+function stub(env: Env, code: string): DurableObjectStub { return env.ROOMS.get(env.ROOMS.idFromName(code)); }
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const origin = request.headers.get("Origin") ?? "";
+    const headers = new Headers({
+      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+      "Access-Control-Allow-Headers": "Authorization,Content-Type",
+      "Access-Control-Max-Age": "86400", Vary: "Origin",
+    });
+    if (origin && (env.WEB_APP_ORIGIN === "*" || origin === env.WEB_APP_ORIGIN)) headers.set("Access-Control-Allow-Origin", origin);
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+    if (url.pathname === "/health") return json({ status: "ok", runtime: "cloudflare-workers" });
+    let user: TelegramUser;
+    try {
+      const auth = request.headers.get("Authorization") ?? "";
+      if (!auth.startsWith("tma ") || !env.TELEGRAM_BOT_TOKEN) throw new Error("Unauthorized");
+      user = await verifyInitData(auth.slice(4), env.TELEGRAM_BOT_TOKEN, Number(env.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS ?? 86400));
+    } catch (error) { return json({ error: error instanceof Error ? error.message : "Unauthorized" }, 401); }
+
+    let response: Response;
+    const headersToRoom = { "X-Player-Id": String(user.id), "X-Player-Name": displayName(user), "Content-Type": "application/json" };
+    if (url.pathname === "/api/rooms" && request.method === "POST") {
+      const code = newCode();
+      response = await stub(env, code).fetch("https://room.internal/create?code=" + code, { method: "POST", headers: headersToRoom });
+    } else if (url.pathname === "/api/ws-ticket" && request.method === "POST") {
+      const code = url.searchParams.get("code") ?? "";
+      response = /^[A-F0-9]{10}$/.test(code)
+        ? await stub(env, code).fetch("https://room.internal/ticket", { method: "POST", headers: headersToRoom })
+        : json({ error: "INVALID_ROOM_CODE" }, 400);
+    } else {
+      const ws = url.pathname.match(/^\/ws\/rooms\/([A-F0-9]{10})$/);
+      const match = url.pathname.match(/^\/api\/rooms\/([A-F0-9]{10})(?:\/(join|actions|events))?$/);
+      if (ws && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+        response = await stub(env, ws[1]!).fetch("https://room.internal/ws" + url.search, { headers: { "X-Player-Id": String(user.id), Upgrade: "websocket" } });
+      } else if (match) {
+        const target = match[2] === "join" ? "join" : match[2] === "actions" ? "actions" : match[2] === "events" ? "events" : "room";
+        response = await stub(env, match[1]!).fetch("https://room.internal/" + target, {
+          method: request.method, headers: headersToRoom,
+          body: request.method === "POST" ? await request.text() : undefined,
+        });
+      } else response = json({ error: "NOT_FOUND" }, 404);
+    }
+    const resultHeaders = new Headers(response.headers);
+    headers.forEach((value, key) => resultHeaders.set(key, value));
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers: resultHeaders });
+  },
+};
+
+export class GameRoom {
+  private sql: SqlStorage;
+  constructor(private state: DurableObjectState, _env: Env) {
+    this.sql = state.storage.sql;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS room (code TEXT PRIMARY KEY, status TEXT NOT NULL, game_state TEXT, created_at TEXT NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS players (telegram_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, joined_at TEXT NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, created_at TEXT NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS ws_tickets (ticket TEXT PRIMARY KEY, telegram_id TEXT NOT NULL, expires_at INTEGER NOT NULL)");
+  }
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url), id = request.headers.get("X-Player-Id") ?? "";
+    if (url.pathname === "/create" && request.method === "POST") {
+      const code = url.searchParams.get("code") ?? "";
+      if (!id || !/^[A-F0-9]{10}$/.test(code)) return json({ error: "INVALID_CREATE" }, 400);
+      this.sql.exec("INSERT INTO room(code,status,created_at) VALUES(?, 'waiting', ?)", code, new Date().toISOString());
+      this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
+      return json(this.snapshot(), 201);
+    }
+    if (!id) return json({ error: "UNAUTHORIZED" }, 401);
+    if (url.pathname === "/join" && request.method === "POST") {
+      const room = this.room();
+      if (!room) return json({ error: "ROOM_NOT_FOUND" }, 404);
+      if (!this.isMember(id)) {
+        const count = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players").toArray()[0]?.n ?? 0);
+        if (room.status !== "waiting" || count >= 2) return json({ error: "ROOM_UNAVAILABLE" }, 409);
+        this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
+        const players = this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY joined_at").toArray();
+        if (players.length === 2) {
+          const game = createGame({ id: crypto.randomUUID(), players: players.map(p => ({ id: pid(String(p.telegram_id)), name: String(p.display_name), kind: "human" as const })) });
+          this.sql.exec("UPDATE room SET status='active',game_state=?", JSON.stringify(game));
+          for (const event of game.events) this.addEvent(event);
+        }
+      }
+      this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
+      return json(this.snapshot());
+    }
+    if (!this.isMember(id)) return json({ error: "ROOM_NOT_FOUND" }, 404);
+    if (url.pathname === "/room" && request.method === "GET") return json(this.snapshot());
+    if (url.pathname === "/ticket" && request.method === "POST") {
+      const ticket = [...crypto.getRandomValues(new Uint8Array(32))].map(v => v.toString(16).padStart(2, "0")).join("");
+      this.sql.exec("DELETE FROM ws_tickets WHERE expires_at < ?", Date.now());
+      this.sql.exec("INSERT INTO ws_tickets(ticket,telegram_id,expires_at) VALUES(?,?,?)", ticket, id, Date.now() + 60000);
+      return json({ ticket, expiresInSeconds: 60 });
+    }
+    if (url.pathname === "/events" && request.method === "GET") {
+      return json(this.sql.exec("SELECT id,event,created_at FROM events ORDER BY id").toArray().map(row => ({ id: row.id, event: JSON.parse(String(row.event)), created_at: row.created_at })));
+    }
+    if (url.pathname === "/actions" && request.method === "POST") return this.applyAction(id, await request.json());
+    if (url.pathname === "/ws") return this.connectWebSocket(request);
+    return json({ error: "NOT_FOUND" }, 404);
+  }
+  private room(): { code: string; status: string; game_state: string | null } | null {
+    const row = this.sql.exec("SELECT code,status,game_state FROM room LIMIT 1").toArray()[0];
+    return row ? { code: String(row.code), status: String(row.status), game_state: row.game_state == null ? null : String(row.game_state) } : null;
+  }
+  private snapshot() {
+    const room = this.room();
+    if (!room) return null;
+    return { code: room.code, status: room.status, game_state: room.game_state ? JSON.parse(room.game_state) as GameState : null,
+      created_at: this.sql.exec("SELECT created_at FROM room LIMIT 1").toArray()[0]?.created_at,
+      players: this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY joined_at").toArray().map(p => ({ id: pid(String(p.telegram_id)), name: String(p.display_name) })) };
+  }
+  private isMember(id: string): boolean { return this.sql.exec("SELECT 1 FROM players WHERE telegram_id=?", id).toArray().length > 0; }
+  private addEvent(event: unknown): void { this.sql.exec("INSERT INTO events(event,created_at) VALUES(?,?)", JSON.stringify(event), new Date().toISOString()); }
+  private applyAction(id: string, input: unknown): Response {
+    const action = input as GameAction;
+    if (!action || !["ROLL_DICE","KEEP_AND_ROLL","KEEP_AND_BANK","FORFEIT"].includes(action.type)) return json({ error: "INVALID_ACTION" }, 400);
+    if ((action.type === "KEEP_AND_ROLL" || action.type === "KEEP_AND_BANK") &&
+      (!Array.isArray(action.selectedDieIds) || action.selectedDieIds.length < 1 || action.selectedDieIds.length > 6 || action.selectedDieIds.some(v => typeof v !== "string"))) return json({ error: "INVALID_ACTION" }, 400);
+    const room = this.room();
+    if (!room || room.status !== "active" || !room.game_state) return json({ error: "ROOM_NOT_ACTIVE" }, 409);
+    try {
+      const transition = dispatch(JSON.parse(room.game_state) as GameState, action, pid(id));
+      this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(transition.state), transition.state.status === "finished" ? "finished" : "active");
+      for (const event of transition.events) this.addEvent(event);
+      const result = { state: transition.state, events: transition.events };
+      this.broadcast({ type: "GAME_UPDATED", ...result });
+      return json(result);
+    } catch (error) {
+      if (error instanceof GameError) return json({ error: error.code, message: error.message }, 400);
+      throw error;
+    }
+  }
+  private connectWebSocket(request: Request): Response {
+    const ticket = new URL(request.url).searchParams.get("ticket") ?? "";
+    const row = this.sql.exec("SELECT telegram_id FROM ws_tickets WHERE ticket=? AND expires_at>=?", ticket, Date.now()).toArray()[0];
+    if (!row) return json({ error: "INVALID_OR_EXPIRED_TICKET" }, 401);
+    this.sql.exec("DELETE FROM ws_tickets WHERE ticket=?", ticket);
+    if (!this.isMember(String(row.telegram_id))) return json({ error: "NOT_A_ROOM_MEMBER" }, 403);
+    const pair = new WebSocketPair(), client = pair[0], server = pair[1];
+    this.state.acceptWebSocket(server);
+    server.serializeAttachment({ telegramId: String(row.telegram_id) });
+    server.send(JSON.stringify({ type: "ROOM_UPDATED", room: this.snapshot() }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  private broadcast(payload: unknown): void {
+    const message = JSON.stringify(payload);
+    for (const socket of this.state.getWebSockets()) { try { socket.send(message); } catch { /* closed socket */ } }
+  }
+}
