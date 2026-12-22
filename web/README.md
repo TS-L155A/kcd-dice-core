@@ -5,7 +5,7 @@ React + Vite Telegram Mini App for the multiplayer dice game.
 ## Local development
 
 1. Start PostgreSQL and the backend from `../server`.
-2. Copy `.env.example` to `.env` and set `VITE_API_URL` and `VITE_BOT_USERNAME`.
+2. Copy `.env.example` to `.env`. Set `VITE_API_URL` when the API is hosted on a different origin, and set `VITE_BOT_USERNAME` to the Telegram bot username (without `@`). If both apps share one origin, the API URL defaults to that origin.
 3. Run `npm install`, then `npm run dev`.
 4. Open the HTTPS Vite URL through a Telegram Mini App configured with BotFather. Telegram init data is required; the app intentionally does not provide a fake local identity.
 
