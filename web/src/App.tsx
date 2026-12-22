@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DieInstance, GameAction, GameState } from 'kcd-dice-core';
 import { ArrowDownToLine, ArrowLeft, Copy, Dices, LogIn, RotateCw, ShieldAlert, Swords, Users, Wifi, WifiOff } from 'lucide-react';
 
-const API = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/$/, '');
+const API = (import.meta.env.VITE_API_URL || window.location.origin).replace(/\/$/, '');
 const BOT = import.meta.env.VITE_BOT_USERNAME;
 const tg = window.Telegram?.WebApp;
 
@@ -179,8 +179,9 @@ export default function App() {
     finally { setBusy(false); }
   };
 
-  const inviteUrl = room ? `https://t.me/${BOT || 'YOUR_BOT'}?startapp=${room.code}` : '';
+  const inviteUrl = room && BOT ? `https://t.me/${BOT}?startapp=${room.code}` : '';
   const copyInvite = async () => {
+    if (!inviteUrl) { setNotice('Нужно указать VITE_BOT_USERNAME в настройках Mini App.'); return; }
     try { await navigator.clipboard.writeText(inviteUrl); setNotice('Ссылка скопирована'); }
     catch { setNotice(inviteUrl); }
   };
