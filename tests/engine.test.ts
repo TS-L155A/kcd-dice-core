@@ -293,6 +293,25 @@ describe('engine', () => {
     expect(end.state.finishReason).toBe('score_target');
   });
 
+  it('retains events from only the five most recent turns', () => {
+    let state = createGame({
+      players: [
+        { id: 'p1', name: 'Alice', kind: 'human' },
+        { id: 'p2', name: 'Bob', kind: 'human' },
+      ],
+      startingPlayerIndex: 0,
+    });
+    const noScoringFaces = createFixedFacesRng([2, 3, 4, 2, 3, 4]);
+
+    for (let i = 0; i < 7; i += 1) {
+      state = dispatch(state, { type: 'ROLL_DICE' }, noScoringFaces).state;
+    }
+
+    expect(state.turn.turnNumber).toBe(8);
+    expect(state.events.length).toBeGreaterThan(0);
+    expect(state.events.every((event) => event.turnNumber >= 4)).toBe(true);
+  });
+
   it('rejects actions from a non-active or unknown player', () => {
     const state = createGame({
       players: [
