@@ -53,6 +53,11 @@ export default {
     if (origin && (env.WEB_APP_ORIGIN === "*" || origin === env.WEB_APP_ORIGIN)) headers.set("Access-Control-Allow-Origin", origin);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
     if (url.pathname === "/health") return json({ status: "ok", runtime: "cloudflare-workers" });
+    const websocketPath = url.pathname.match(/^\\/ws\\/rooms\\/([A-F0-9]{10})$/);
+    if (websocketPath && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      return stub(env, websocketPath[1]!).fetch("https://room.internal/ws" + url.search, { headers: { Upgrade: "websocket" } });
+    }
+
     let user: TelegramUser;
     try {
       const auth = request.headers.get("Authorization") ?? "";
@@ -71,11 +76,10 @@ export default {
         ? await stub(env, code).fetch("https://room.internal/ticket", { method: "POST", headers: headersToRoom })
         : json({ error: "INVALID_ROOM_CODE" }, 400);
     } else {
-      const ws = url.pathname.match(/^\/ws\/rooms\/([A-F0-9]{10})$/);
       const match = url.pathname.match(/^\/api\/rooms\/([A-F0-9]{10})(?:\/(join|actions|events))?$/);
       if (ws && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
         response = await stub(env, ws[1]!).fetch("https://room.internal/ws" + url.search, { headers: { "X-Player-Id": String(user.id), Upgrade: "websocket" } });
-      } else if (match) {
+
         const target = match[2] === "join" ? "join" : match[2] === "actions" ? "actions" : match[2] === "events" ? "events" : "room";
         response = await stub(env, match[1]!).fetch("https://room.internal/" + target, {
           method: request.method, headers: headersToRoom,

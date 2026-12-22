@@ -106,7 +106,7 @@ export default function App() {
     let retry: number | undefined;
     const connect = async () => {
       try {
-        const { ticket } = await api<{ ticket: string }>('/api/ws-ticket', { method: 'POST' });
+        const { ticket } = await api<{ ticket: string }>('/api/ws-ticket?code=' + encodeURIComponent(room.code), { method: 'POST' });
         if (stopped) return;
         const wsBase = API.replace(/^http/, 'ws');
         socket = new WebSocket(`${wsBase}/ws/rooms/${room.code}?ticket=${encodeURIComponent(ticket)}`);
