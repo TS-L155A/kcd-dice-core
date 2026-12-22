@@ -34,3 +34,12 @@ jobs:
       - name: Build server
         working-directory: server
         run: npm run build
+      - name: Install Mini App dependencies
+        working-directory: web
+        run: npm install
+      - name: Typecheck Mini App
+        working-directory: web
+        run: npm run typecheck
+      - name: Build Mini App
+        working-directory: web
+        run: npm run build
