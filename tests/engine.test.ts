@@ -3,13 +3,18 @@ import {
   createDieDefinition,
   createGame,
   createSeededRng,
-  dispatch,
+  dispatch as dispatchWithActor,
   GameError,
   getActivePlayer,
   type DieFace,
+  type GameAction,
   type GameState,
   type Rng,
 } from '../src/index.js';
+
+function dispatch(state: GameState, action: GameAction, rng?: Rng) {
+  return dispatchWithActor(state, action, getActivePlayer(state).id, rng);
+}
 
 /**
  * Helper RNG that emits exact die faces in sequence (mapping face f to sample in [(f-1)/6, f/6)).
@@ -296,7 +301,7 @@ describe('engine', () => {
       ],
       startingPlayerIndex: 0,
     });
-    const duelEnd = dispatch(duel, { type: 'FORFEIT', playerId: 'p1' });
+    const duelEnd = dispatchWithActor(duel, { type: 'FORFEIT' }, 'p1');
     expect(duelEnd.state.status).toBe('finished');
     expect(duelEnd.state.winnerId).toBe('p2');
     expect(duelEnd.state.finishReason).toBe('forfeit');
@@ -309,7 +314,7 @@ describe('engine', () => {
       ],
       startingPlayerIndex: 0,
     });
-    const afterP1Forfeit = dispatch(trio, { type: 'FORFEIT', playerId: 'p1' }).state;
+    const afterP1Forfeit = dispatchWithActor(trio, { type: 'FORFEIT' }, 'p1').state;
     expect(afterP1Forfeit.status).toBe('awaiting_roll');
     expect(getActivePlayer(afterP1Forfeit).id).toBe('p2');
     expect(afterP1Forfeit.players[0]!.forfeited).toBe(true);
