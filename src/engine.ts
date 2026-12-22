@@ -20,6 +20,25 @@ import {
   type TurnState,
 } from './types.js';
 
+const RECENT_TURN_WINDOW = 5;
+
+/**
+ * Keeps events from the five most recent turns in the in-memory game state.
+ * DispatchResult.events remains the complete event batch for the current transition.
+ */
+function appendRecentTurnEvents(
+  state: GameState,
+  emitted: readonly GameEvent[],
+): readonly GameEvent[] {
+  const allEvents = [...state.events, ...emitted];
+  const latestTurnNumber = Math.max(
+    state.turn.turnNumber,
+    ...emitted.map((event) => event.turnNumber),
+  );
+  const firstRetainedTurn = Math.max(1, latestTurnNumber - RECENT_TURN_WINDOW + 1);
+  return allEvents.filter((event) => event.turnNumber >= firstRetainedTurn);
+}
+
 /**
  * Returns the currently active player.
  */
@@ -153,6 +172,7 @@ export function createGame(options: CreateGameOptions, rng: Rng = defaultRng): G
   const events: GameEvent[] = [
     {
       type: 'game_started',
+      turnNumber: 1,
       startingPlayerId: startingPlayer.id,
       playerOrder: players.map((p) => p.id),
       targetScore: config.targetScore,
@@ -259,6 +279,7 @@ function finishGameByHighestScore(
 
   emitted.push({
     type: 'game_finished',
+    turnNumber: state.turn.turnNumber,
     reason: finishReason,
     winnerId,
     winnerIds,
@@ -274,7 +295,7 @@ function finishGameByHighestScore(
     winnerIds,
     isDraw,
     finishReason,
-    events: emitted,
+    events: appendRecentTurnEvents(state, emitted),
   };
 
   return { state: nextState, events: emitted };
@@ -333,7 +354,7 @@ function advanceTurn(
         isHotDice: false,
         dice: createTurnDice(nextPlayer.id, nextPlayer.diceSet),
       },
-      events: emitted,
+      events: appendRecentTurnEvents(state, emitted),
     };
 
     return { state: nextState, events: emitted };
@@ -363,7 +384,7 @@ function advanceTurn(
       isHotDice: false,
       dice: createTurnDice(nextPlayer.id, nextPlayer.diceSet),
     },
-    events: emitted,
+    events: appendRecentTurnEvents(state, emitted),
   };
 
   return { state: nextState, events: emitted };
@@ -429,7 +450,7 @@ function handleRollDice(state: GameState, rng: Rng): DispatchResult {
       isHotDice: false,
       dice: nextDice,
     },
-    events: emitted,
+    events: appendRecentTurnEvents(state, emitted),
   };
 
   return { state: nextState, events: emitted };
@@ -506,7 +527,7 @@ function handleKeepAndRoll(
       isHotDice: hotDiceTriggered,
       dice: nextDice,
     },
-    events: emitted,
+    events: appendRecentTurnEvents(state, emitted),
   };
 
   return { state: nextState, events: emitted };
@@ -604,6 +625,7 @@ function handleKeepAndBank(
 
     emitted.push({
       type: 'final_round_started',
+      turnNumber: state.turn.turnNumber,
       triggeredByPlayerId: activePlayer.id,
       scoreToBeat: totalScoreAfter,
       remainingPlayerIds,
@@ -661,7 +683,7 @@ function handleForfeit(state: GameState, playerId: string): DispatchResult {
     ...state,
     players: updatedPlayers,
     finalRound: updatedFinalRound,
-    events: emitted,
+    events: appendRecentTurnEvents(state, emitted),
   };
 
   return { state: nextState, events: emitted };
