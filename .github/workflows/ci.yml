@@ -50,3 +50,6 @@ jobs:
       - name: Typecheck Cloudflare Worker
         working-directory: worker
         run: npm run typecheck
+      - name: Validate Cloudflare Worker bundle
+        working-directory: worker
+        run: npx wrangler deploy --dry-run
