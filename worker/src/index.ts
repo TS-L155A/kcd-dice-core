@@ -109,6 +109,7 @@ export class GameRoom {
       this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
       return json(this.snapshot(), 201);
     }
+    if (url.pathname === "/ws") return this.connectWebSocket(request);
     if (!id) return json({ error: "UNAUTHORIZED" }, 401);
     if (url.pathname === "/join" && request.method === "POST") {
       const room = this.room();
@@ -139,7 +140,6 @@ export class GameRoom {
       return json(this.sql.exec("SELECT id,event,created_at FROM events ORDER BY id").toArray().map(row => ({ id: row.id, event: JSON.parse(String(row.event)), created_at: row.created_at })));
     }
     if (url.pathname === "/actions" && request.method === "POST") return this.applyAction(id, await request.json());
-    if (url.pathname === "/ws") return this.connectWebSocket(request);
     return json({ error: "NOT_FOUND" }, 404);
   }
   private room(): { code: string; status: string; game_state: string | null } | null {
