@@ -274,7 +274,7 @@ function finishGameByHighestScore(
     winnerIds,
     isDraw,
     finishReason,
-    events: [...state.events, ...emitted],
+    events: emitted,
   };
 
   return { state: nextState, events: emitted };
@@ -333,7 +333,7 @@ function advanceTurn(
         isHotDice: false,
         dice: createTurnDice(nextPlayer.id, nextPlayer.diceSet),
       },
-      events: [...state.events, ...emitted],
+      events: emitted,
     };
 
     return { state: nextState, events: emitted };
@@ -363,7 +363,7 @@ function advanceTurn(
       isHotDice: false,
       dice: createTurnDice(nextPlayer.id, nextPlayer.diceSet),
     },
-    events: [...state.events, ...emitted],
+    events: emitted,
   };
 
   return { state: nextState, events: emitted };
@@ -429,7 +429,7 @@ function handleRollDice(state: GameState, rng: Rng): DispatchResult {
       isHotDice: false,
       dice: nextDice,
     },
-    events: [...state.events, ...emitted],
+    events: emitted,
   };
 
   return { state: nextState, events: emitted };
@@ -506,7 +506,7 @@ function handleKeepAndRoll(
       isHotDice: hotDiceTriggered,
       dice: nextDice,
     },
-    events: [...state.events, ...emitted],
+    events: emitted,
   };
 
   return { state: nextState, events: emitted };
@@ -661,7 +661,7 @@ function handleForfeit(state: GameState, playerId: string): DispatchResult {
     ...state,
     players: updatedPlayers,
     finalRound: updatedFinalRound,
-    events: [...state.events, ...emitted],
+    events: emitted,
   };
 
   return { state: nextState, events: emitted };
@@ -673,8 +673,29 @@ function handleForfeit(state: GameState, playerId: string): DispatchResult {
 export function dispatch(
   state: GameState,
   action: GameAction,
+  actorPlayerId: string,
   rng: Rng = defaultRng,
 ): DispatchResult {
+  const actor = state.players.find((player) => player.id === actorPlayerId);
+  if (!actor) {
+    throw new GameError('UNKNOWN_PLAYER', `Unknown actor player id: "${actorPlayerId}".`);
+  }
+  if (actor.forfeited) {
+    throw new GameError('PLAYER_ALREADY_FORFEITED', `Player "${actorPlayerId}" has forfeited.`);
+  }
+
+  if (action.type === 'FORFEIT') {
+    return handleForfeit(state, actorPlayerId);
+  }
+
+  const activePlayer = getActivePlayer(state);
+  if (actorPlayerId !== activePlayer.id || state.turn.playerId !== activePlayer.id) {
+    throw new GameError(
+      'UNAUTHORIZED_ACTION',
+      `Player "${actorPlayerId}" cannot act during player "${activePlayer.id}"'s turn.`,
+    );
+  }
+
   switch (action.type) {
     case 'ROLL_DICE':
       return handleRollDice(state, rng);
@@ -682,7 +703,5 @@ export function dispatch(
       return handleKeepAndRoll(state, action.selectedDieIds);
     case 'KEEP_AND_BANK':
       return handleKeepAndBank(state, action.selectedDieIds);
-    case 'FORFEIT':
-      return handleForfeit(state, action.playerId);
   }
 }
