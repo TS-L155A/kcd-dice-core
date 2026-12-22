@@ -117,8 +117,11 @@ let pvp = createGame(
   rng,
 );
 
-const roll = dispatch(pvp, { type: 'ROLL_DICE' }, rng);
+const roll = dispatch(pvp, { type: 'ROLL_DICE' }, 'u1', rng);
 pvp = roll.state;
+// actorPlayerId сервер определяет по аутентифицированному Telegram-пользователю,
+// а не принимает из callback_data. Сдаться можно только от своего имени:
+// dispatch(pvp, { type: 'FORFEIT' }, 'u1', rng);
 // Инкрементальные события для отправки в UI/Telegram: roll.events
 ```
 
