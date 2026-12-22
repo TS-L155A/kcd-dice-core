@@ -22,7 +22,9 @@ function authHeaders(): HeadersInit {
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API}${path}`, { ...init, headers: { ...authHeaders(), ...init?.headers } });
+  const headers = new Headers(authHeaders());
+  new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
+  const response = await fetch(`${API}${path}`, { ...init, headers });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.message || body.error || `Request failed: ${response.status}`);
   return body as T;
@@ -241,7 +243,7 @@ export default function App() {
           <div className="table-inlay">
             <div className="table-message">{isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
             <div className={`dice-tray ${rolling ? 'tray-rolling' : ''}`}>
-              {game.turn.dice.map(die => <Die key={die.id} die={die} selected={selected.includes(die.id)} rolling={rolling && die.status === 'in_cup'} onClick={() => toggleDie(die)} />)}
+              {game.turn.dice.map(die => <Die key={die.id} die={die} selected={selected.includes(die.id)} rolling={rolling && die.status !== 'held'} onClick={() => toggleDie(die)} />)}
             </div>
             {game.status === 'awaiting_roll' && <p className="table-hint">{isMyTurn ? 'Все кости готовы к броску' : 'Соперник принимает решение'}</p>}
             {game.status === 'awaiting_decision' && <p className="table-hint">{isMyTurn ? 'Выбери очковые кости на столе' : 'Ожидаем выбор соперника'}</p>}
