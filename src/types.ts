@@ -119,6 +119,7 @@ export type FinishReason = 'score_target' | 'forfeit' | 'draw';
 export type GameEvent =
   | {
       readonly type: 'game_started';
+      readonly turnNumber: number;
       readonly startingPlayerId: string;
       readonly playerOrder: readonly string[];
       readonly targetScore: number;
@@ -161,6 +162,7 @@ export type GameEvent =
     }
   | {
       readonly type: 'final_round_started';
+      readonly turnNumber: number;
       readonly triggeredByPlayerId: string;
       readonly scoreToBeat: number;
       readonly remainingPlayerIds: readonly string[];
@@ -178,6 +180,7 @@ export type GameEvent =
     }
   | {
       readonly type: 'game_finished';
+      readonly turnNumber: number;
       readonly reason: FinishReason;
       readonly winnerId: string | null;
       readonly winnerIds: readonly string[];
