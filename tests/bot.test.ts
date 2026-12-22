@@ -4,12 +4,18 @@ import {
   createDieDefinition,
   createGame,
   createSeededRng,
-  dispatch,
+  getActivePlayer,
+  dispatch as dispatchWithActor,
   playBotTurn,
   simulateBotGame,
   type DieFace,
+  type GameAction,
   type Rng,
 } from '../src/index.js';
+
+function dispatch(state: ReturnType<typeof createGame>, action: GameAction, rng?: Rng) {
+  return dispatchWithActor(state, action, getActivePlayer(state).id, rng);
+}
 
 function createFixedFacesRng(faces: readonly DieFace[]): Rng {
   let index = 0;
