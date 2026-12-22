@@ -12,6 +12,6 @@ tag = "v1"
 new_sqlite_classes = ["GameRoom"]
 
 [vars]
-WEB_APP_ORIGIN = "https://YOUR-PAGES-DOMAIN.pages.dev"
+WEB_APP_ORIGIN = "https://kcd-dice-web.pages.dev"
 
 # Configure outside this file: npx wrangler secret put TELEGRAM_BOT_TOKEN
