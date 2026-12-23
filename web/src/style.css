@@ -90,7 +90,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .die-shell.is-selected .die-cube-face.face-front .pip-face i { background:#6b431d; box-shadow:0 0 5px #9a642d88; }
 .die-check { position:absolute; z-index:2; right:-2px; top:-6px; width:17px; height:17px; border-radius:50%; display:grid; place-items:center; color:#26190d; background:#e4bd79; font-size:11px; font-weight:800; }
 .die-shell.is-held { opacity:.38; filter:sepia(.5); }
-.die-shell.is-rolling .die-cube { animation: dice-toss-3d 2s cubic-bezier(.18,.72,.22,1) both; filter:drop-shadow(0 9px 6px #09060499); }
+.die-shell.is-rolling .die-cube { animation: dice-toss-3d 2s cubic-bezier(.18,.72,.22,1) both; filter:none; }
 .table-hint { position:relative; text-align:center; color:#a88a60; font-size:10px; margin:8px 0 0; }
 .table-score { display:flex; justify-content:space-between; align-items:center; padding:12px 4px 1px; color:#b3915f; font:600 9px Cinzel,serif; letter-spacing:.14em; }
 .table-score strong { color:#f1d29b; font:700 19px Cinzel,serif; letter-spacing:0; }
@@ -107,12 +107,12 @@ footer { text-align:center; color:#594630; font:600 8px Georgia,serif; letter-sp
 .error-toast { border-color:#a64e3e; color:#ffd2c5; }
 .notice-toast { cursor:pointer; }
 @keyframes dice-toss-3d {
-  0% { transform:translate3d(-5px,12px,0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(.9); filter:brightness(.9); }
-  16% { transform:translate3d(2px,-28px,24px) rotateX(155deg) rotateY(105deg) rotateZ(48deg) scale(1.12); filter:brightness(1.18); }
+  0% { transform:translate3d(-5px,12px,0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(.9); }
+  16% { transform:translate3d(2px,-28px,24px) rotateX(155deg) rotateY(105deg) rotateZ(48deg) scale(1.12); }
   34% { transform:translate3d(-5px,-9px,12px) rotateX(310deg) rotateY(245deg) rotateZ(115deg) scale(1.05); }
-  52% { transform:translate3d(5px,-25px,18px) rotateX(465deg) rotateY(390deg) rotateZ(205deg) scale(1.1); filter:brightness(1.12); }
+  52% { transform:translate3d(5px,-25px,18px) rotateX(465deg) rotateY(390deg) rotateZ(205deg) scale(1.1); }
   72% { transform:translate3d(-2px,-5px,5px) rotateX(585deg) rotateY(535deg) rotateZ(275deg) scale(1.02); }
-  88% { transform:translate3d(1px,2px,0) rotateX(700deg) rotateY(665deg) rotateZ(340deg) scale(.98); filter:brightness(1); }
+  88% { transform:translate3d(1px,2px,0) rotateX(700deg) rotateY(665deg) rotateZ(340deg) scale(.98); }
   100% { transform:translate3d(0,0,0) rotateX(720deg) rotateY(720deg) rotateZ(360deg) scale(1); }
 }
 @keyframes score-float { 0% { opacity:0; transform:translateY(8px) scale(.8); } 18% { opacity:1; } 100% { opacity:0; transform:translateY(-28px) scale(1.08); } }
@@ -152,6 +152,8 @@ button:focus-visible, input:focus-visible {
 
 /* A deliberate dice throw must remain visible even when reduced motion is enabled. */
 .die-shell.is-rolling .die-cube {
+  filter: none !important;
+  animation-name: dice-toss-3d !important;
   animation-duration: 2s !important;
   animation-iteration-count: 1 !important;
   will-change: transform;
