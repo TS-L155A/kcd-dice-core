@@ -219,7 +219,6 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
         const rotation = FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!;
         group.rotation.set(...rotation);
         scene.add(group);
-        const button = buttonRefs.current[diceRef.current.findIndex(item => item.id === die.id)];
         groupsRef.current.set(die.id, { group });
       }
       for (const [id, entry] of groupsRef.current) {
@@ -288,10 +287,6 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
     if (!scene || !templateReady) return;
 
     syncGroupsRef.current?.();
-    for (const die of dice) {
-      const entry = groupsRef.current.get(die.id);
-      void entry;
-    }
     layoutRef.current?.();
     renderRef.current?.();
   }, [dice, selectedIds]);
