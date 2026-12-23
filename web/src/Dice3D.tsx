@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DieInstance } from 'kcd-dice-core';
@@ -106,7 +106,9 @@ function makeDieGroup(
 }
 
 export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick }: Props) {
+  const [modelReady, setModelReady] = useState(false);
   const trayRef = useRef<HTMLDivElement>(null);
+  const layoutRef = useRef<(() => void) | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const groupsRef = useRef<Map<string, DieGroup>>(new Map());
@@ -199,6 +201,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       });
       render();
     };
+    layoutRef.current = updateLayout;
 
     const loader = new GLTFLoader();
     let disposed = false;
@@ -222,6 +225,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
           else groupsRef.current.set(die.id, { group, button: document.createElement('button') });
         }
         updateLayout();
+        setModelReady(true);
       },
       undefined,
       () => {
@@ -248,6 +252,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       sceneRef.current = null;
       cameraRef.current = null;
       renderRef.current = null;
+      layoutRef.current = null;
     };
   }, []);
 
@@ -268,6 +273,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
         groupsRef.current.delete(id);
       }
     }
+    layoutRef.current?.();
     renderRef.current?.();
   }, [dice, selectedIds]);
 
@@ -310,7 +316,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       }
     };
     animationRef.current = requestAnimationFrame(animate);
-  }, [rollKey]);
+  }, [rollKey, modelReady]);
 
   useEffect(() => {
     if (!rolling) renderRef.current?.();
