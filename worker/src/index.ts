@@ -198,7 +198,6 @@ export class GameRoom {
       if (result === "forbidden") return json({ error: "HOST_ONLY" }, 403);
       this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
       this.broadcast({ type: "GAME_UPDATED", state: result, events: [] });
-      await this.advanceBots(result);
       return json(this.snapshot());
     }
     if (url.pathname === "/coin-done" && request.method === "POST") {
