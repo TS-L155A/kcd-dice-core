@@ -77,7 +77,7 @@ export default {
         ? await stub(env, code).fetch("https://room.internal/ticket", { method: "POST", headers: headersToRoom })
         : json({ error: "INVALID_ROOM_CODE" }, 400);
     } else {
-      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events))?$/);
+      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events|bot))?$/);
       if (match) {
         const target = match[2] === "join" ? "join" : match[2] === "actions" ? "actions" : match[2] === "events" ? "events" : match[2] === "bot" ? "bot" : "room";
         response = await stub(env, match[1]!).fetch("https://room.internal/" + target, {
@@ -210,7 +210,7 @@ export class GameRoom {
         const advanced = this.advanceBots(transition.state);
         const events = [...transition.events, ...advanced.events];
         this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(advanced.state), advanced.state.status === "finished" ? "finished" : "active");
-        for (const event of advanced.events) this.addEvent(event);
+        for (const event of events) this.addEvent(event);
         return { state: advanced.state, events };
       });
       this.broadcast({ type: "GAME_UPDATED", ...result });
