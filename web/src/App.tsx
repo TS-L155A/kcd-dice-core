@@ -21,6 +21,7 @@ type ServerMessage =
   | { type: 'GAME_UPDATED'; state: GameState; events: unknown[]; roll?: boolean; botPassPending?: boolean }
   | { type: 'BOT_TURN_STARTED' }
   | { type: 'BOT_ACTION_PREVIEW'; selectedDieIds: string[]; actionLabel: string }
+  | { type: 'HUMAN_ACTION_PREVIEW'; playerId: string; selectedDieIds: string[]; actionLabel: string }
   | { type: 'BOT_TURN_FINISHED' }
   | { type: 'BUST_WARNING'; message: string };
 
@@ -46,6 +47,7 @@ export default function App() {
   const [botThinking, setBotThinking] = useState(false);
   const [botActionLabel, setBotActionLabel] = useState('');
   const [botPreviewIds, setBotPreviewIds] = useState<string[]>([]);
+  const [humanPreview, setHumanPreview] = useState<{ playerId: string; selectedDieIds: string[]; actionLabel: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
@@ -70,6 +72,16 @@ export default function App() {
   const selectedPoints = score?.totalPoints ?? 0;
   const canAutoSelect = game?.status === 'awaiting_decision' && isMyTurn && rolledDice.length > 0;
   const canSelect = game?.status === 'awaiting_decision' && isMyTurn;
+
+  const showingHumanPreview = !!humanPreview && humanPreview.playerId !== myId && !botThinking;
+
+  useEffect(() => {
+    if (!room?.code || !game || !isMyTurn || !canSelect || !tg?.initData) return;
+    void api('/api/rooms/' + encodeURIComponent(room.code) + '/preview', {
+      method: 'POST',
+      body: JSON.stringify({ selectedDieIds: selected }),
+    }).catch(() => undefined);
+  }, [selected, room?.code, game?.turn.turnNumber, game?.status, isMyTurn, canSelect]);
 
   const acceptRoom = useCallback((next: Room) => {
     setRoom(next);
@@ -117,6 +129,9 @@ export default function App() {
             setBotActionLabel('Соперник ходит…');
             setBotPreviewIds([]);
           }
+          if (message.type === 'HUMAN_ACTION_PREVIEW' && message.playerId !== myId) {
+            setHumanPreview(message);
+          }
           if (message.type === 'BOT_ACTION_PREVIEW') {
             setBotThinking(true);
             setBotActionLabel(message.actionLabel);
@@ -132,6 +147,10 @@ export default function App() {
             window.setTimeout(() => setNotice(current => current === message.message ? '' : current), 2400);
           }
           if (message.type === 'GAME_UPDATED') {
+            setHumanPreview(current => current && current.playerId !== message.state.turn.playerId ? current : current);
+            if (humanPreview && humanPreview.playerId !== message.state.turn.playerId) {
+              window.setTimeout(() => setHumanPreview(current => current?.playerId === humanPreview.playerId ? null : current), 650);
+            }
             for (const event of message.events) {
               if (event && typeof event === 'object' && 'type' in event && event.type === 'points_banked' && 'playerId' in event && 'bankedPoints' in event) {
                 const banked = event as { playerId: string; bankedPoints: number };
@@ -300,15 +319,16 @@ export default function App() {
         <section className="table-scene">
           <div className="table-caption"><span>THE OLD BOAR TAVERN</span><span>ХОД {game.turn.turnNumber}</span></div>
           <div className="table-inlay">
-            <div className={`table-message ${botThinking ? 'bot-thinking' : ''}`}>{botThinking ? (botActionLabel || 'Соперник ходит…') : isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
+            <div className={`table-message ${botThinking ? 'bot-thinking' : showingHumanPreview ? 'bot-thinking' : ''}`}>{botThinking ? (botActionLabel || 'Соперник ходит…') : showingHumanPreview ? humanPreview!.actionLabel : isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
             <Dice3D
               dice={game.turn.dice}
-              selectedIds={botThinking ? botPreviewIds : selected}
+              selectedIds={botThinking ? botPreviewIds : showingHumanPreview ? humanPreview!.selectedDieIds : selected}
               rolling={rolling}
               rollKey={rollKey}
               onDieClick={toggleDie}
             />
             {botThinking && botPreviewIds.length > 0 && <p className="table-hint bot-choice-hint">Выбрано костей: {botPreviewIds.length}</p>}
+            {showingHumanPreview && humanPreview!.selectedDieIds.length > 0 && <p className="table-hint bot-choice-hint">Соперник выбрал костей: {humanPreview!.selectedDieIds.length}</p>}
             {!botThinking && game.status === 'awaiting_roll' && <p className="table-hint">{isMyTurn ? 'Все кости готовы к броску' : 'Соперник принимает решение'}</p>}
             {!botThinking && game.status === 'awaiting_decision' && <p className="table-hint">{isMyTurn ? 'Выбери очковые кости на столе' : 'Ожидаем выбор соперника'}</p>}
           </div>
