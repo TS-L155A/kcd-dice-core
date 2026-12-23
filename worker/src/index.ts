@@ -140,12 +140,7 @@ export class GameRoom {
           const count = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players").toArray()[0]?.n ?? 0);
           if (room.status !== "waiting" || count >= 2) return "unavailable" as const;
           this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
-          const players = this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY joined_at").toArray();
-          if (players.length === 2) {
-            const game = createGame({ id: crypto.randomUUID(), players: players.map(p => ({ id: pid(String(p.telegram_id)), name: String(p.display_name), kind: "human" as const })) });
-            this.sql.exec("UPDATE room SET status='active',game_state=?", JSON.stringify(game));
-            for (const event of game.events) this.addEvent(event);
-          }
+
         }
         return "ok" as const;
       });
