@@ -11,7 +11,7 @@ type Props = {
   onDieClick: (die: DieInstance) => void;
 };
 
-type DieGroup = { group: THREE.Group; backGlow: THREE.Mesh };
+type DieGroup = { group: THREE.Group; cube: THREE.Group; backGlow: THREE.Mesh };
 
 const FACE_ROTATIONS: Record<number, [number, number, number]> = {
   1: [0, 0, 0],
@@ -60,10 +60,12 @@ function makeDieGroup(
   pipMaterial: THREE.MeshStandardMaterial,
 ) {
   const group = new THREE.Group();
+  const cube = new THREE.Group();
+  group.add(cube);
   const body = new THREE.Mesh(cubeGeometry, bodyMaterial);
   body.castShadow = true;
   body.receiveShadow = true;
-  group.add(body);
+  cube.add(body);
 
   // Soft backlight below the die: only its outer halo remains visible around the silhouette.
   const backGlow = new THREE.Mesh(
@@ -92,11 +94,11 @@ function makeDieGroup(
   addPips(pips, new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), 4, index);
   pips.count = index.value;
   pips.instanceMatrix.needsUpdate = true;
-  group.add(pips);
+  cube.add(pips);
 
   // 44 world units gives the dice a noticeably larger footprint than the imported model.
   group.scale.setScalar(44);
-  return { group, backGlow };
+  return { group, cube, backGlow };
 }
 
 export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick }: Props) {
@@ -111,6 +113,9 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
   selectedIdsRef.current = new Set(selectedIds);
   const renderRef = useRef<(() => void) | null>(null);
   const animationRef = useRef<number | null>(null);
+  const rollKeyRef = useRef(rollKey);
+  const animatedRollKeyRef = useRef(rollKey);
+  rollKeyRef.current = rollKey;
 
   diceRef.current = dice;
 
@@ -195,7 +200,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       for (const die of diceRef.current) {
         if (groupsRef.current.has(die.id)) continue;
         const created = makeDieGroup(cubeGeometry, pipGeometry, bodyMaterial, pipMaterial);
-        created.group.rotation.set(...(FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!));
+        created.cube.rotation.set(...(FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!));
         scene.add(created.group);
         groupsRef.current.set(die.id, created);
       }
@@ -204,6 +209,9 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
         if (entry) {
           const selected = selectedIdsRef.current.has(die.id);
           entry.backGlow.visible = selected;
+          if (animationRef.current === null && rollKeyRef.current === animatedRollKeyRef.current) {
+            entry.cube.rotation.set(...(FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!));
+          }
         }
       }
       for (const [id, entry] of groupsRef.current) {
@@ -253,14 +261,15 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       if (!entry) return null;
       const target = FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!;
       return {
-        group: entry.group,
-        start: [entry.group.rotation.x, entry.group.rotation.y, entry.group.rotation.z] as [number, number, number],
+        group: entry.cube,
+        start: [entry.cube.rotation.x, entry.cube.rotation.y, entry.cube.rotation.z] as [number, number, number],
         target,
         turns: [1 + Math.floor(Math.random() * 2), 1 + Math.floor(Math.random() * 2), 1 + Math.floor(Math.random() * 2)]
           .map(value => value * (Math.random() < 0.5 ? -1 : 1)),
       };
     }).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
+    animatedRollKeyRef.current = rollKey;
     const startedAt = performance.now();
     const duration = 1550;
     const animate = (now: number) => {
