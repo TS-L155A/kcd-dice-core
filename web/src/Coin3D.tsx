@@ -82,21 +82,24 @@ export default function Coin3D({ side, onComplete }: Props) {
       const center = bounds.getCenter(new THREE.Vector3());
       const dimensions = bounds.getSize(new THREE.Vector3());
 
-      // Normalize the model's origin and orient its thinnest axis toward the camera.
+      // Keep the animation pivot at the geometric center, independent of the
+      // origin and axis conventions used by the model's exporter.
       importedModel.position.sub(center);
+      const coinBody = new THREE.Group();
+      coinBody.add(importedModel);
       if (dimensions.y <= dimensions.x && dimensions.y <= dimensions.z) {
-        importedModel.rotation.x = Math.PI / 2;
+        coinBody.rotation.x = Math.PI / 2;
       } else if (dimensions.x <= dimensions.y && dimensions.x <= dimensions.z) {
-        importedModel.rotation.y = Math.PI / 2;
+        coinBody.rotation.y = Math.PI / 2;
       }
 
-      const normalizedBounds = new THREE.Box3().setFromObject(importedModel);
+      const normalizedBounds = new THREE.Box3().setFromObject(coinBody);
       const normalizedSize = normalizedBounds.getSize(new THREE.Vector3());
       const diameter = Math.max(normalizedSize.x, normalizedSize.y, normalizedSize.z);
-      importedModel.scale.setScalar(1.78 / diameter);
+      coinBody.scale.setScalar(1.78 / diameter);
 
       coinPivot = new THREE.Group();
-      coinPivot.add(importedModel);
+      coinPivot.add(coinBody);
       scene.add(coinPivot);
 
       const started = performance.now();
