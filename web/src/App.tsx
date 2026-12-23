@@ -49,6 +49,7 @@ export default function App() {
   const [game, setGame] = useState<GameState | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [rolling, setRolling] = useState(false);
+  const [coinAnimationFinished, setCoinAnimationFinished] = useState(false);
   const [rollKey, setRollKey] = useState(0);
   const [botThinking, setBotThinking] = useState(false);
   const [botActionLabel, setBotActionLabel] = useState('');
@@ -93,7 +94,13 @@ export default function App() {
   }, [humanPreview]);
 
   useEffect(() => {
-    if (!coinTossPending || !room?.code || !tg?.initData) return;
+    if (!coinTossPending) {
+      setCoinAnimationFinished(false);
+      return;
+    }
+    if (!coinAnimationFinished || !room?.code || !tg?.initData) return;
+
+    // Keep the result on screen for two full seconds after the coin has landed.
     const timer = window.setTimeout(() => {
       const syncRoom = (nextRoom: Room) => {
         setRoom(nextRoom);
@@ -107,9 +114,9 @@ export default function App() {
             void api<Room>(`/api/rooms/${room.code}/coin-done`, { method: 'POST' }).then(syncRoom).catch(() => undefined);
           }, 700);
         });
-    }, 2800);
+    }, 2000);
     return () => window.clearTimeout(timer);
-  }, [coinTossPending, room?.code]);
+  }, [coinTossPending, coinAnimationFinished, room?.code]);
 
   useEffect(() => {
     if (!room?.code || !game || !isMyTurn || !canSelect || !tg?.initData) return;
@@ -385,9 +392,9 @@ export default function App() {
           <div className="table-caption"><span>THE OLD BOAR TAVERN</span><span>ХОД {game.turn.turnNumber}</span></div>
           <div className="table-inlay">
             <div className={`table-message ${coinTossPending || botThinking ? 'bot-thinking' : showingHumanPreview ? 'bot-thinking' : ''}`}>{coinTossPending ? 'СУДЬБА РЕШИТ, КТО НАЧНЁТ' : botThinking ? (botActionLabel || 'Соперник ходит…') : showingHumanPreview ? humanPreview!.actionLabel : isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
-            {coinTossPending ? <div className="coin-toss-scene" aria-live="polite">
-              <Coin3D side={room.coin_side ?? 'heads'} />
-              <div className="coin-result">Подбрасываем монету…</div>
+            {coinTossPending ? <div className={`coin-toss-scene ${coinAnimationFinished ? 'is-finished' : ''}`} aria-live="polite">
+              <Coin3D side={room.coin_side ?? 'heads'} onComplete={() => setCoinAnimationFinished(true)} />
+              <div className="coin-result">{coinAnimationFinished ? 'РЕЗУЛЬТАТ ОПРЕДЕЛЁН' : 'Подбрасываем монету…'}</div>
               <div className="coin-winner-banner">Первый ход начинает <strong>{room.players.find(player => player.id === room.first_player_id)?.name ?? 'игрок'}</strong>!</div>
             </div> : <Dice3D
               dice={game.turn.dice}
