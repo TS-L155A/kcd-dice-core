@@ -200,7 +200,7 @@ export interface GameState {
   readonly winnerIds: readonly string[];
   readonly isDraw: boolean;
   readonly finishReason: FinishReason | null;
-  /** Events from the latest transition only; persist DispatchResult.events separately for full history. */
+  /** Events retained from the five most recent turns; persist DispatchResult.events separately for full history. */
   readonly events: readonly GameEvent[];
 }
 
