@@ -148,3 +148,11 @@ button:focus-visible, input:focus-visible {
 .bot-choice-row button { font-size:11px; padding:11px 7px; }
 .auto-button { width:100%; margin-top:9px; padding:11px 14px; border:1px solid #8c7046; border-radius:10px; color:#e8c98f; background:#332315; font-weight:700; }
 .auto-button:disabled { opacity:.48; }
+
+
+/* A deliberate dice throw must remain visible even when reduced motion is enabled. */
+.die-shell.is-rolling .die-cube {
+  animation-duration: 2s !important;
+  animation-iteration-count: 1 !important;
+  will-change: transform;
+}
