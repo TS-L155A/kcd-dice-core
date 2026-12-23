@@ -255,7 +255,7 @@ export default function App() {
     finally { setBusy(false); }
   };
 
-  const addBot = async (difficulty: 'hard' | 'easy') =>
+  const addBot = async (difficulty: 'hard' | 'easy') => {
     if (!room || busy) return;
     setBusy(true); setError('');
     try {
