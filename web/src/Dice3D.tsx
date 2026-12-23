@@ -102,7 +102,9 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
 
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-100, 100, 100, -100, 0.1, 1200);
-    camera.position.set(0, 180, 500);
+    // Look straight down at the top face so adjacent faces are never visible.
+    camera.position.set(0, 500, 0);
+    camera.up.set(0, 0, -1);
     camera.lookAt(0, 0, 0);
 
     scene.add(new THREE.AmbientLight(0xffffff, 1.8));
