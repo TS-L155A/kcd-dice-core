@@ -21,6 +21,7 @@ type ServerMessage =
   | { type: 'GAME_UPDATED'; state: GameState; events: unknown[]; roll?: boolean }
   | { type: 'BOT_TURN_STARTED' }
   | { type: 'BOT_ACTION_PREVIEW'; selectedDieIds: string[]; actionLabel: string }
+  | { type: 'BOT_TURN_FINISHED' }
   | { type: 'BUST_WARNING'; message: string };
 
 function authHeaders(): HeadersInit {
@@ -121,6 +122,11 @@ export default function App() {
             setBotActionLabel(message.actionLabel);
             setBotPreviewIds(message.selectedDieIds);
           }
+          if (message.type === 'BOT_TURN_FINISHED') {
+            setBotThinking(false);
+            setBotActionLabel('');
+            setBotPreviewIds([]);
+          }
           if (message.type === 'BUST_WARNING') {
             setNotice(message.message);
             window.setTimeout(() => setNotice(current => current === message.message ? '' : current), 2400);
@@ -137,7 +143,7 @@ export default function App() {
             setSelected([]);
             const nextPlayer = message.state.players[message.state.activePlayerIndex];
             const botStillActive = message.state.status !== 'finished' && nextPlayer?.kind === 'bot';
-            setBotThinking(botStillActive);
+            setBotThinking(botStillActive || !!message.botPassPending);
             if (!botStillActive) {
               setBotActionLabel('');
               setBotPreviewIds([]);
