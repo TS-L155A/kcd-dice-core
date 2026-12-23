@@ -14,6 +14,8 @@ type Room = {
   status: 'waiting' | 'active' | 'finished';
   game_state: GameState | null;
   players: { id: string; name: string; kind?: 'human' | 'bot' }[];
+  host_id: string;
+  target_score: 2000 | 4000 | 8000;
 };
 
 type ServerMessage =
@@ -231,7 +233,29 @@ export default function App() {
     finally { setBusy(false); }
   };
 
-  const addBot = async (difficulty: 'hard' | 'easy') => {
+  const setTargetScore = async (targetScore: 2000 | 4000 | 8000) => {
+    if (!room || busy || room.status !== 'waiting' || room.host_id !== myId) return;
+    setBusy(true); setError('');
+    try {
+      const updated = await api<Room>(`/api/rooms/${room.code}/config`, {
+        method: 'POST', body: JSON.stringify({ targetScore }),
+      });
+      acceptRoom(updated);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось изменить длительность партии'); }
+    finally { setBusy(false); }
+  };
+
+  const startGame = async () => {
+    if (!room || busy || room.host_id !== myId || room.players.length !== 2) return;
+    setBusy(true); setError('');
+    try {
+      const started = await api<Room>(`/api/rooms/${room.code}/start`, { method: 'POST' });
+      acceptRoom(started);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось начать партию'); }
+    finally { setBusy(false); }
+  };
+
+  const addBot = async (difficulty: 'hard' | 'easy') =>
     if (!room || busy) return;
     setBusy(true); setError('');
     try {
@@ -313,14 +337,22 @@ export default function App() {
           </div>;
         })}
         {room.status === 'waiting' && <>
-          <div className="waiting-player"><span className="pulse-dot" /> Ждём второго игрока…</div>
-          {room.players.some(player => player.id === myId) && <div className="bot-choices">
+          <div className="waiting-player"><span className="pulse-dot" /> {room.players.length < 2 ? 'Ждём второго игрока…' : 'Соперник за столом. Можно начинать!'}</div>
+          <div className="lobby-settings">
+            <span className="eyebrow">ДЛИТЕЛЬНОСТЬ ПАРТИИ</span>
+            <div className="target-score-options">
+              {[2000, 4000, 8000].map(value => <button key={value} className={`target-score-option ${room.target_score === value ? 'selected' : ''}`} disabled={busy || room.host_id !== myId} onClick={() => void setTargetScore(value as 2000 | 4000 | 8000)}>{value.toLocaleString('ru-RU')}</button>)}
+            </div>
+            <span className="lobby-setting-note">{room.host_id === myId ? 'Вы — хозяин комнаты. Выберите цель и начните партию.' : 'Длительность выбирает хозяин комнаты.'}</span>
+          </div>
+          {room.players.length === 1 && room.players.some(player => player.id === myId) && <div className="bot-choices">
             <span className="eyebrow">ИЛИ СЫГРАТЬ ПРОТИВ БОТА</span>
             <div className="bot-choice-row">
               <button className="secondary-button" disabled={busy} onClick={() => void addBot('hard')}>Генри · Сложный</button>
               <button className="secondary-button" disabled={busy} onClick={() => void addBot('easy')}>Птачек · Лёгкий</button>
             </div>
           </div>}
+          {room.host_id === myId && <button className="primary-button wide lobby-start" disabled={busy || room.players.length !== 2} onClick={() => void startGame()}>{room.players.length === 2 ? 'Начать игру' : 'Ожидаем соперника'}</button>}
         </>}
       </section>
 
@@ -363,7 +395,7 @@ export default function App() {
         <p>{game.players.find(p => p.id === game.winnerId)?.name ?? 'Результат партии'}</p>
         <button className="secondary-button" onClick={() => { setRoom(null); setGame(null); }}>В лобби</button>
       </section> : null}
-      <div className="bottom-note"><Swords size={14} /> {game?.finalRound ? 'ФИНАЛЬНЫЙ РАУНД' : 'ИГРА ДО 2 000 ОЧКОВ'} <span>·</span> {room.players.length}/2 ИГРОКА</div>
+      <div className="bottom-note"><Swords size={14} /> {game?.finalRound ? 'ФИНАЛЬНЫЙ РАУНД' : `ИГРА ДО ${(game?.config.targetScore ?? room.target_score).toLocaleString('ru-RU')} ОЧКОВ`} <span>·</span> {room.players.length}/2 ИГРОКА</div>
     </>}
 
     {rulesOpen && <div className="rules-backdrop" role="presentation" onClick={() => setRulesOpen(false)}>
