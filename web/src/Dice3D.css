@@ -25,12 +25,7 @@
 .die-hit-target:disabled { opacity: 1; }
 .die-hit-target.is-held,
 .die-hit-target.is-held:disabled { opacity: .4; }
-.die-hit-target.is-selected {
-  transform: translateY(-3px);
-  border-color: #d5b477a8;
-  background: #d5b4770b;
-  box-shadow: inset 0 0 0 1px #d5b47722;
-}
+/* Selection is rendered on the actual 3D top face in Dice3D.tsx. */
 .die-hit-target:focus-visible {
   outline: 2px solid var(--gold-light);
   outline-offset: 2px;
