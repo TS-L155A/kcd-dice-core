@@ -2,12 +2,14 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-type Props = { side: 'heads' | 'tails' };
+type Props = { side: 'heads' | 'tails'; onComplete: () => void };
 
-export default function Coin3D({ side }: Props) {
+export default function Coin3D({ side, onComplete }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sideRef = useRef(side);
+  const completeRef = useRef(onComplete);
   sideRef.current = side;
+  completeRef.current = onComplete;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -15,21 +17,21 @@ export default function Coin3D({ side }: Props) {
 
     let disposed = false;
     let animationFrame = 0;
-    let model: THREE.Group | null = null;
+    let coinPivot: THREE.Group | null = null;
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-    camera.position.set(0, 0, 4.5);
+    const camera = new THREE.OrthographicCamera(-2.25, 2.25, 2.25, -2.25, 0.1, 50);
+    camera.position.set(0, 0, 10);
     camera.lookAt(0, 0, 0);
 
-    scene.add(new THREE.AmbientLight(0xffe8bd, 1.7));
-    const key = new THREE.DirectionalLight(0xfff0d5, 3.2);
-    key.position.set(-3.5, 4.5, 6);
+    scene.add(new THREE.AmbientLight(0xffe8bd, 1.8));
+    const key = new THREE.DirectionalLight(0xfff0d5, 3.0);
+    key.position.set(-3, 4, 7);
     scene.add(key);
-    const fill = new THREE.DirectionalLight(0xffffff, 1.25);
-    fill.position.set(4, -2, 4);
+    const fill = new THREE.DirectionalLight(0xffffff, 1.2);
+    fill.position.set(4, -2, 5);
     scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xd9a34e, 2.1);
-    rim.position.set(0, 2, -4);
+    const rim = new THREE.DirectionalLight(0xd9a34e, 2.0);
+    rim.position.set(0, 3, -4);
     scene.add(rim);
 
     const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -41,11 +43,16 @@ export default function Coin3D({ side }: Props) {
     host.appendChild(renderer.domElement);
 
     const resize = () => {
-      if (!host || disposed) return;
+      if (disposed) return;
       const width = Math.max(1, host.clientWidth);
       const height = Math.max(1, host.clientHeight);
       renderer.setSize(width, height, false);
-      camera.aspect = width / height;
+      const aspect = width / height;
+      const viewHeight = 4.5;
+      camera.left = -viewHeight * aspect / 2;
+      camera.right = viewHeight * aspect / 2;
+      camera.top = viewHeight / 2;
+      camera.bottom = -viewHeight / 2;
       camera.updateProjectionMatrix();
       renderer.render(scene, camera);
     };
@@ -53,45 +60,66 @@ export default function Coin3D({ side }: Props) {
     observer.observe(host);
     resize();
 
-    const loader = new GLTFLoader();
-    loader.load('/models/1_euro_coin.glb', gltf => {
+    const disposeObject = (root: THREE.Object3D) => {
+      root.traverse(object => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          const materials = Array.isArray(object.material) ? object.material : [object.material];
+          materials.forEach(material => material.dispose());
+        }
+      });
+    };
+
+    new GLTFLoader().load('/models/1_euro_coin.glb', gltf => {
       if (disposed) {
-        gltf.scene.traverse(object => {
-          if (object instanceof THREE.Mesh) {
-            object.geometry.dispose();
-            const materials = Array.isArray(object.material) ? object.material : [object.material];
-            materials.forEach(material => material.dispose());
-          }
-        });
+        disposeObject(gltf.scene);
         return;
       }
-      model = gltf.scene;
-      const bounds = new THREE.Box3().setFromObject(model);
+
+      const importedModel = gltf.scene;
+      importedModel.updateMatrixWorld(true);
+      const bounds = new THREE.Box3().setFromObject(importedModel);
       const center = bounds.getCenter(new THREE.Vector3());
-      const size = bounds.getSize(new THREE.Vector3());
-      model.position.sub(center);
-      const diameter = Math.max(size.x, size.y, size.z);
-      model.scale.setScalar(2.12 / diameter);
-      model.rotation.set(0, 0, 0);
-      scene.add(model);
+      const dimensions = bounds.getSize(new THREE.Vector3());
+
+      // Normalize the model's origin and orient its thinnest axis toward the camera.
+      importedModel.position.sub(center);
+      if (dimensions.y <= dimensions.x && dimensions.y <= dimensions.z) {
+        importedModel.rotation.x = Math.PI / 2;
+      } else if (dimensions.x <= dimensions.y && dimensions.x <= dimensions.z) {
+        importedModel.rotation.y = Math.PI / 2;
+      }
+
+      const normalizedBounds = new THREE.Box3().setFromObject(importedModel);
+      const normalizedSize = normalizedBounds.getSize(new THREE.Vector3());
+      const diameter = Math.max(normalizedSize.x, normalizedSize.y, normalizedSize.z);
+      importedModel.scale.setScalar(1.78 / diameter);
+
+      coinPivot = new THREE.Group();
+      coinPivot.add(importedModel);
+      scene.add(coinPivot);
 
       const started = performance.now();
-      const duration = 2650;
-      const finalAngle = sideRef.current === 'heads' ? 0 : Math.PI;
+      const duration = 3200;
+      const fullTurns = 5;
       const animate = (now: number) => {
-        if (disposed || !model) return;
+        if (disposed || !coinPivot) return;
         const progress = Math.min(1, (now - started) / duration);
-        const eased = 1 - Math.pow(1 - progress, 3);
-        const turns = 5;
-        model.rotation.x = turns * Math.PI * 2 * eased + finalAngle * eased;
-        model.position.z = Math.sin(progress * Math.PI) * 0.34;
-        model.rotation.y = Math.sin(progress * Math.PI * 2) * 0.12;
+        // Fast initial spin, then a long, controlled deceleration into the chosen face.
+        const eased = 1 - Math.pow(1 - progress, 3.4);
+        const targetSide = sideRef.current === 'heads' ? 0 : Math.PI;
+        coinPivot.rotation.set(0, fullTurns * Math.PI * 2 * eased + targetSide * eased, 0);
+        coinPivot.rotation.z = Math.sin(progress * Math.PI * 2) * 0.045 * (1 - progress);
+        coinPivot.position.y = Math.sin(progress * Math.PI) * 0.34;
         renderer.render(scene, camera);
-        if (progress < 1) animationFrame = requestAnimationFrame(animate);
-        else {
-          model.rotation.set(finalAngle, 0, 0);
-          model.position.z = 0;
+
+        if (progress < 1) {
+          animationFrame = requestAnimationFrame(animate);
+        } else {
+          coinPivot.rotation.set(0, targetSide, 0);
+          coinPivot.position.set(0, 0, 0);
           renderer.render(scene, camera);
+          completeRef.current();
         }
       };
       animationFrame = requestAnimationFrame(animate);
@@ -105,15 +133,7 @@ export default function Coin3D({ side }: Props) {
       observer.disconnect();
       renderer.dispose();
       if (renderer.domElement.parentElement === host) host.removeChild(renderer.domElement);
-      if (model) {
-        model.traverse(object => {
-          if (object instanceof THREE.Mesh) {
-            object.geometry.dispose();
-            const materials = Array.isArray(object.material) ? object.material : [object.material];
-            materials.forEach(material => material.dispose());
-          }
-        });
-      }
+      if (coinPivot) disposeObject(coinPivot);
       scene.clear();
     };
   }, []);
