@@ -232,7 +232,7 @@ export class GameRoom {
     if (url.pathname === "/actions" && request.method === "POST") return await this.applyAction(id, await request.json());
     return json({ error: "NOT_FOUND" }, 404);
   }
-  private room(): { code: string; status: string; game_state: string | null } | null {
+  private room(): { code: string; status: string; game_state: string | null; target_score: number } | null {
     const row = this.sql.exec("SELECT code,status,game_state,target_score FROM room LIMIT 1").toArray()[0];
     return row ? { code: String(row.code), status: String(row.status), game_state: row.game_state == null ? null : String(row.game_state), target_score: Number(row.target_score ?? 2000) } : null;
   }
