@@ -74,16 +74,17 @@ function chooseEasyAction(state: GameState, options: readonly ValidSelectionOpti
     return { type: 'KEEP_AND_ROLL', selectedDieIds: best.dieIds };
   }
 
-  // Easy bot banks early to avoid risk, and stops right away on reaching the target.
-  if (player.totalScore + totalTurnScore >= state.config.targetScore) {
-    return { type: 'KEEP_AND_BANK', selectedDieIds: best.dieIds };
-  }
-
+  // In the final round, only bank when this turn can beat the current leader.
   if (state.finalRound) {
     const scoreToBeat = getHighestScore(state.players);
     if (player.totalScore + totalTurnScore <= scoreToBeat) {
       return { type: 'KEEP_AND_ROLL', selectedDieIds: best.dieIds };
     }
+    return { type: 'KEEP_AND_BANK', selectedDieIds: best.dieIds };
+  }
+
+  // Outside the final round, stop as soon as the target is reached.
+  if (player.totalScore + totalTurnScore >= state.config.targetScore) {
     return { type: 'KEEP_AND_BANK', selectedDieIds: best.dieIds };
   }
 
@@ -241,8 +242,10 @@ function chooseHardAction(state: GameState, options: readonly ValidSelectionOpti
 
     // Hot-dice bonus captures the extra upside of chaining another full 6-die roll.
     const hotDiceContinuationBonus = stats.hotDiceProbability * 220;
+    // expectedBestScore and hotDiceProbability are already probability-weighted.
+    // Apply bust risk only to the points currently exposed on the table.
     const futureGain = (stats.expectedBestScore + hotDiceContinuationBonus) * riskMultiplier;
-    const evRoll = (1 - stats.bustProbability) * (turnTotalAfterKeep + futureGain);
+    const evRoll = (1 - stats.bustProbability) * turnTotalAfterKeep + futureGain;
 
     if (
       evRoll > bestRollEV ||
