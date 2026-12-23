@@ -197,6 +197,7 @@ export class GameRoom {
     if (url.pathname === "/events" && request.method === "GET") {
       return json(this.sql.exec("SELECT id,event,created_at FROM events ORDER BY id").toArray().map(row => ({ id: row.id, event: JSON.parse(String(row.event)), created_at: row.created_at })));
     }
+    if (url.pathname === "/preview" && request.method === "POST") return await this.publishHumanPreview(id, await request.json());
     if (url.pathname === "/actions" && request.method === "POST") return await this.applyAction(id, await request.json());
     return json({ error: "NOT_FOUND" }, 404);
   }
@@ -213,6 +214,33 @@ export class GameRoom {
   }
   private isMember(id: string): boolean { return this.sql.exec("SELECT 1 FROM players WHERE telegram_id=?", id).toArray().length > 0; }
   private addEvent(event: unknown): void { this.sql.exec("INSERT INTO events(event,created_at) VALUES(?,?)", JSON.stringify(event), new Date().toISOString()); }
+  private async publishHumanPreview(id: string, input: unknown): Promise<Response> {
+    if (this.actionInProgress || this.botTurnInProgress) return json({ error: "ACTION_IN_PROGRESS" }, 409);
+    const body = input as { selectedDieIds?: unknown };
+    if (!Array.isArray(body?.selectedDieIds) || body.selectedDieIds.length > 6 ||
+      body.selectedDieIds.some(value => typeof value !== "string")) return json({ error: "INVALID_PREVIEW" }, 400);
+
+    const room = this.room();
+    if (!room?.game_state || room.status !== "active") return json({ error: "ROOM_NOT_ACTIVE" }, 409);
+    const state = JSON.parse(room.game_state) as GameState;
+    const active = getActivePlayer(state);
+    if (active.id !== pid(id) || active.kind !== "human" || state.status !== "awaiting_decision") {
+      return json({ error: "NOT_ACTIVE_SELECTION" }, 409);
+    }
+    const availableIds = new Set(state.turn.dice.filter(die => die.status === "rolled").map(die => die.id));
+    const selectedDieIds = body.selectedDieIds as string[];
+    if (selectedDieIds.some(dieId => !availableIds.has(dieId)) || new Set(selectedDieIds).size !== selectedDieIds.length) {
+      return json({ error: "INVALID_PREVIEW" }, 400);
+    }
+    this.broadcastExcept(id, {
+      type: "HUMAN_ACTION_PREVIEW",
+      playerId: pid(id),
+      selectedDieIds,
+      actionLabel: selectedDieIds.length ? "Выбирает кости…" : "Думает над ходом…",
+    });
+    return json({ ok: true });
+  }
+
   private async applyAction(id: string, input: unknown): Promise<Response> {
     const action = input as GameAction;
     if (!action || !["ROLL_DICE","KEEP_AND_ROLL","KEEP_AND_BANK","FORFEIT"].includes(action.type)) return json({ error: "INVALID_ACTION" }, 400);
@@ -222,6 +250,21 @@ export class GameRoom {
 
     this.actionInProgress = true;
     try {
+      const currentRoom = this.room();
+      if (currentRoom?.game_state) {
+        const currentState = JSON.parse(currentRoom.game_state) as GameState;
+        const currentPlayer = getActivePlayer(currentState);
+        if (currentPlayer.id === pid(id) && currentPlayer.kind === "human" &&
+          (action.type === "KEEP_AND_ROLL" || action.type === "KEEP_AND_BANK")) {
+          this.broadcastExcept(id, {
+            type: "HUMAN_ACTION_PREVIEW",
+            playerId: pid(id),
+            selectedDieIds: [...action.selectedDieIds],
+            actionLabel: action.type === "KEEP_AND_BANK" ? "Забирает очки…" : "Оставляет кости и бросает…",
+          });
+        }
+      }
+
       const transition = this.state.storage.transactionSync(() => {
         const room = this.room();
         if (!room || room.status !== "active" || !room.game_state) throw new Error("ROOM_NOT_ACTIVE");
@@ -372,6 +415,15 @@ export class GameRoom {
     server.serializeAttachment({ telegramId: String(row.telegram_id) });
     server.send(JSON.stringify({ type: "ROOM_UPDATED", room: this.snapshot() }));
     return new Response(null, { status: 101, webSocket: client });
+  }
+  private broadcastExcept(telegramId: string, payload: unknown): void {
+    const message = JSON.stringify(payload);
+    for (const socket of this.state.getWebSockets()) {
+      try {
+        const attachment = socket.deserializeAttachment() as { telegramId?: string } | null;
+        if (attachment?.telegramId !== telegramId) socket.send(message);
+      } catch { /* closed socket or unavailable attachment */ }
+    }
   }
   private broadcast(payload: unknown): void {
     const message = JSON.stringify(payload);
