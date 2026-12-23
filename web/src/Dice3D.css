@@ -39,3 +39,13 @@
 @media (prefers-reduced-motion: reduce) {
   .die-hit-target.is-selected { transition: none; }
 }
+
+
+/* The selected-die halo is also used for the bot's step-by-step previews. */
+.table-message.bot-thinking {
+  animation: bot-thinking-pulse 1s ease-in-out infinite alternate;
+}
+@keyframes bot-thinking-pulse {
+  from { opacity: .72; }
+  to { opacity: 1; }
+}
