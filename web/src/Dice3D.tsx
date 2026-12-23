@@ -11,7 +11,7 @@ type Props = {
   onDieClick: (die: DieInstance) => void;
 };
 
-type DieGroup = { group: THREE.Group; faceHighlight: THREE.Mesh; backGlow: THREE.Mesh };
+type DieGroup = { group: THREE.Group; backGlow: THREE.Mesh };
 
 const FACE_ROTATIONS: Record<number, [number, number, number]> = {
   1: [0, 0, 0],
@@ -65,23 +65,6 @@ function makeDieGroup(
   body.receiveShadow = true;
   group.add(body);
 
-  const faceHighlight = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.78, 0.78),
-    new THREE.MeshBasicMaterial({
-      color: 0xd5b477,
-      transparent: true,
-      opacity: 0.2,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    }),
-  );
-  // A subtle translucent wash sits directly on the flat top face.
-  faceHighlight.rotation.x = -Math.PI / 2;
-  faceHighlight.position.y = 0.429;
-  faceHighlight.visible = false;
-  faceHighlight.renderOrder = 1;
-  group.add(faceHighlight);
-
   // Soft backlight below the die: only its outer halo remains visible around the silhouette.
   const backGlow = new THREE.Mesh(
     new THREE.CircleGeometry(0.78, 64),
@@ -113,7 +96,7 @@ function makeDieGroup(
 
   // 44 world units gives the dice a noticeably larger footprint than the imported model.
   group.scale.setScalar(44);
-  return { group, faceHighlight, backGlow };
+  return { group, backGlow };
 }
 
 export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick }: Props) {
@@ -220,7 +203,6 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
         const entry = groupsRef.current.get(die.id);
         if (entry) {
           const selected = selectedIdsRef.current.has(die.id);
-          entry.faceHighlight.visible = selected;
           entry.backGlow.visible = selected;
         }
       }
