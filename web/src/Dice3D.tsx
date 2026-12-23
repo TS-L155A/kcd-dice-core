@@ -197,10 +197,9 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
         const button = buttonRefs.current[index];
         if (!entry || !button) return;
         const rect = button.getBoundingClientRect();
-        const selected = selectedRef.current.includes(die.id);
         entry.group.position.set(
           rect.left + rect.width / 2 - trayRect.left - width / 2,
-          (height / 2 - (rect.top + rect.height / 2 - trayRect.top)) / verticalCorrection + (selected ? 5 : 0),
+          (height / 2 - (rect.top + rect.height / 2 - trayRect.top)) / verticalCorrection ,
           0,
         );
   
