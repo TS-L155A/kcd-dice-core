@@ -1,4 +1,4 @@
-import { createStandardDiceSet, createTurnDice, rollDie } from './dice.js';
+import { createDieDefinition, createStandardDiceSet, createTurnDice, rollDie } from './dice.js';
 import { defaultRng, randomInt } from './rng.js';
 import { assignCombinationDieIds, hasScoringCombination, scoreSelection } from './scoring.js';
 import {
@@ -124,18 +124,32 @@ export function createGame(options: CreateGameOptions, rng: Rng = defaultRng): G
     seenIds.add(p.id);
 
     const diceSet = p.diceSet ?? createStandardDiceSet();
-    if (diceSet.length !== DICE_PER_PLAYER) {
+    if (!Array.isArray(diceSet) || diceSet.length !== DICE_PER_PLAYER) {
       throw new GameError(
         'INVALID_PLAYERS',
-        `Player "${p.id}" must have exactly ${DICE_PER_PLAYER} dice (got ${diceSet.length}).`,
+        `Player "${p.id}" must have exactly ${DICE_PER_PLAYER} dice (got ${Array.isArray(diceSet) ? diceSet.length : 'invalid set'}).`,
       );
     }
+    const validatedDiceSet = diceSet.map((die, index) => {
+      if (!die || typeof die !== 'object' || typeof die.id !== 'string' ||
+          typeof die.name !== 'string' || !die.probabilities || typeof die.probabilities !== 'object') {
+        throw new GameError('INVALID_PLAYERS', `Player "${p.id}" has an invalid die definition at index ${index}.`);
+      }
+      try {
+        return createDieDefinition(die);
+      } catch (error) {
+        throw new GameError(
+          'INVALID_PLAYERS',
+          `Player "${p.id}" has an invalid die definition at index ${index}: ${error instanceof Error ? error.message : 'invalid definition'}`,
+        );
+      }
+    });
 
     const base: PlayerState = {
       id: p.id,
       name: p.name,
       kind: p.kind,
-      diceSet: [...diceSet],
+      diceSet: validatedDiceSet,
       totalScore: 0,
       hasBankedOnce: false,
       forfeited: false,
