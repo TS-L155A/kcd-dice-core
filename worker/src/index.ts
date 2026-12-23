@@ -84,9 +84,9 @@ export default {
         ? await stub(env, code).fetch("https://room.internal/ticket", { method: "POST", headers: headersToRoom })
         : json({ error: "INVALID_ROOM_CODE" }, 400);
     } else {
-      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events|bot|preview|config|start))?$/);
+      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events|bot|preview|config|start|coin-done))?$/);
       if (match) {
-        const target = match[2] === "join" ? "join" : match[2] === "actions" ? "actions" : match[2] === "events" ? "events" : match[2] === "bot" ? "bot" : match[2] === "preview" ? "preview" : match[2] === "config" ? "config" : match[2] === "start" ? "start" : "room";
+        const target = match[2] === "join" ? "join" : match[2] === "actions" ? "actions" : match[2] === "events" ? "events" : match[2] === "bot" ? "bot" : match[2] === "preview" ? "preview" : match[2] === "config" ? "config" : match[2] === "start" ? "start" : match[2] === "coin-done" ? "coin-done" : "room";
         response = await stub(env, match[1]!).fetch("https://room.internal/" + target, {
           method: request.method, headers: headersToRoom,
           body: request.method === "POST" ? await request.text() : undefined,
@@ -112,6 +112,9 @@ export class GameRoom {
     this.sql = state.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS room (code TEXT PRIMARY KEY, status TEXT NOT NULL, game_state TEXT, created_at TEXT NOT NULL, target_score INTEGER NOT NULL DEFAULT 2000)");
     try { this.sql.exec("ALTER TABLE room ADD COLUMN target_score INTEGER NOT NULL DEFAULT 2000"); } catch { /* column already exists */ }
+    try { this.sql.exec("ALTER TABLE room ADD COLUMN coin_side TEXT"); } catch { /* column already exists */ }
+    try { this.sql.exec("ALTER TABLE room ADD COLUMN first_player_id TEXT"); } catch { /* column already exists */ }
+    try { this.sql.exec("ALTER TABLE room ADD COLUMN coin_revealed INTEGER NOT NULL DEFAULT 1"); } catch { /* column already exists */ }
     this.sql.exec("CREATE TABLE IF NOT EXISTS players (telegram_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, joined_at TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, created_at TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS ws_tickets (ticket TEXT PRIMARY KEY, telegram_id TEXT NOT NULL, expires_at INTEGER NOT NULL)");
@@ -178,13 +181,16 @@ export class GameRoom {
         const players = this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY rowid").toArray();
         if (!room || room.status !== "waiting" || players.length !== 2) return "unavailable" as const;
         if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
-        const game = createGame({ players: players.map(p => {
+        const coinSide = (crypto.getRandomValues(new Uint8Array(1))[0]! & 1) === 0 ? "heads" : "tails";
+        const startingPlayerIndex = coinSide === "heads" ? 0 : 1;
+        const firstPlayerId = String(players[startingPlayerIndex]!.telegram_id);
+        const game = createGame({ startingPlayerIndex, players: players.map(p => {
           const playerId = String(p.telegram_id);
           const isBot = playerId.startsWith("bot:");
           return { id: isBot ? playerId : pid(playerId), name: String(p.display_name), kind: isBot ? "bot" as const : "human" as const,
             ...(isBot ? { botDifficulty: playerId === "bot:henry" ? "hard" as const : "easy" as const } : {}) };
         }), config: { targetScore: Number(room.target_score) } });
-        this.sql.exec("UPDATE room SET status='active',game_state=?", JSON.stringify(game));
+        this.sql.exec("UPDATE room SET status='active',game_state=?,coin_side=?,first_player_id=?,coin_revealed=0", JSON.stringify(game), coinSide, firstPlayerId);
         for (const event of game.events) this.addEvent(event);
         return game as GameState;
       });
@@ -193,6 +199,22 @@ export class GameRoom {
       this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
       this.broadcast({ type: "GAME_UPDATED", state: result, events: [] });
       await this.advanceBots(result);
+      return json(this.snapshot());
+    }
+    if (url.pathname === "/coin-done" && request.method === "POST") {
+      if (!this.isMember(id)) return json({ error: "ROOM_NOT_FOUND" }, 404);
+      const result = this.state.storage.transactionSync(() => {
+        const room = this.room();
+        if (!room || room.status !== "active" || !room.game_state) return { error: "ROOM_UNAVAILABLE" as const };
+        if (room.coin_revealed) return { revealed: false as const, game: room.game_state };
+        this.sql.exec("UPDATE room SET coin_revealed=1");
+        return { revealed: true as const, game: room.game_state };
+      });
+      if ("error" in result) return json({ error: result.error }, 409);
+      if (result.revealed) {
+        this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
+        await this.advanceBots(result.game);
+      }
       return json(this.snapshot());
     }
     if (url.pathname === "/bot" && request.method === "POST") {
@@ -232,9 +254,9 @@ export class GameRoom {
     if (url.pathname === "/actions" && request.method === "POST") return await this.applyAction(id, await request.json());
     return json({ error: "NOT_FOUND" }, 404);
   }
-  private room(): { code: string; status: string; game_state: string | null; target_score: number } | null {
-    const row = this.sql.exec("SELECT code,status,game_state,target_score FROM room LIMIT 1").toArray()[0];
-    return row ? { code: String(row.code), status: String(row.status), game_state: row.game_state == null ? null : String(row.game_state), target_score: Number(row.target_score ?? 2000) } : null;
+  private room(): { code: string; status: string; game_state: string | null; target_score: number; coin_side: string | null; first_player_id: string | null; coin_revealed: boolean } | null {
+    const row = this.sql.exec("SELECT code,status,game_state,target_score,coin_side,first_player_id,coin_revealed FROM room LIMIT 1").toArray()[0];
+    return row ? { code: String(row.code), status: String(row.status), game_state: row.game_state == null ? null : String(row.game_state), target_score: Number(row.target_score ?? 2000), coin_side: row.coin_side == null ? null : String(row.coin_side), first_player_id: row.first_player_id == null ? null : String(row.first_player_id), coin_revealed: Number(row.coin_revealed ?? 1) === 1 } : null;
   }
   private snapshot() {
     const room = this.room();
@@ -242,6 +264,7 @@ export class GameRoom {
     const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
     return { code: room.code, status: room.status, game_state: room.game_state ? JSON.parse(room.game_state) as GameState : null,
       target_score: room.target_score, host_id: host ? (String(host.telegram_id).startsWith("bot:") ? String(host.telegram_id) : pid(String(host.telegram_id))) : "",
+      coin_side: room.coin_side, first_player_id: room.first_player_id ? (room.first_player_id.startsWith("bot:") ? room.first_player_id : pid(room.first_player_id)) : null, coin_revealed: room.coin_revealed,
       created_at: this.sql.exec("SELECT created_at FROM room LIMIT 1").toArray()[0]?.created_at,
       players: this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY rowid").toArray().map(p => { const playerId = String(p.telegram_id); return { id: playerId.startsWith("bot:") ? playerId : pid(playerId), name: String(p.display_name), kind: playerId.startsWith("bot:") ? "bot" : "human" }; }) };
   }
