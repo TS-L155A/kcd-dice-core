@@ -181,7 +181,7 @@ export class GameRoom {
     if (url.pathname === "/events" && request.method === "GET") {
       return json(this.sql.exec("SELECT id,event,created_at FROM events ORDER BY id").toArray().map(row => ({ id: row.id, event: JSON.parse(String(row.event)), created_at: row.created_at })));
     }
-    if (url.pathname === "/actions" && request.method === "POST") return this.applyAction(id, await request.json());
+    if (url.pathname === "/actions" && request.method === "POST") return await this.applyAction(id, await request.json());
     return json({ error: "NOT_FOUND" }, 404);
   }
   private room(): { code: string; status: string; game_state: string | null } | null {
@@ -197,7 +197,7 @@ export class GameRoom {
   }
   private isMember(id: string): boolean { return this.sql.exec("SELECT 1 FROM players WHERE telegram_id=?", id).toArray().length > 0; }
   private addEvent(event: unknown): void { this.sql.exec("INSERT INTO events(event,created_at) VALUES(?,?)", JSON.stringify(event), new Date().toISOString()); }
-  private applyAction(id: string, input: unknown): Response {
+  private async applyAction(id: string, input: unknown): Promise<Response> {
     const action = input as GameAction;
     if (!action || !["ROLL_DICE","KEEP_AND_ROLL","KEEP_AND_BANK","FORFEIT"].includes(action.type)) return json({ error: "INVALID_ACTION" }, 400);
     if ((action.type === "KEEP_AND_ROLL" || action.type === "KEEP_AND_BANK") &&
