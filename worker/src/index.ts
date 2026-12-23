@@ -159,7 +159,7 @@ export class GameRoom {
       } catch { return json({ error: "INVALID_TARGET_SCORE" }, 400); }
       const result = this.state.storage.transactionSync(() => {
         const room = this.room();
-        const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY joined_at LIMIT 1").toArray()[0];
+        const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
         if (!room || room.status !== "waiting") return "unavailable" as const;
         if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
         this.sql.exec("UPDATE room SET target_score=?", targetScore);
@@ -174,8 +174,8 @@ export class GameRoom {
       if (!this.isMember(id)) return json({ error: "ROOM_NOT_FOUND" }, 404);
       const result = this.state.storage.transactionSync(() => {
         const room = this.room();
-        const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY joined_at LIMIT 1").toArray()[0];
-        const players = this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY joined_at").toArray();
+        const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
+        const players = this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY rowid").toArray();
         if (!room || room.status !== "waiting" || players.length !== 2) return "unavailable" as const;
         if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
         const game = createGame({ players: players.map(p => {
@@ -239,11 +239,11 @@ export class GameRoom {
   private snapshot() {
     const room = this.room();
     if (!room) return null;
-    const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY joined_at LIMIT 1").toArray()[0];
+    const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
     return { code: room.code, status: room.status, game_state: room.game_state ? JSON.parse(room.game_state) as GameState : null,
       target_score: room.target_score, host_id: host ? (String(host.telegram_id).startsWith("bot:") ? String(host.telegram_id) : pid(String(host.telegram_id))) : "",
       created_at: this.sql.exec("SELECT created_at FROM room LIMIT 1").toArray()[0]?.created_at,
-      players: this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY joined_at").toArray().map(p => { const playerId = String(p.telegram_id); return { id: playerId.startsWith("bot:") ? playerId : pid(playerId), name: String(p.display_name), kind: playerId.startsWith("bot:") ? "bot" : "human" }; }) };
+      players: this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY rowid").toArray().map(p => { const playerId = String(p.telegram_id); return { id: playerId.startsWith("bot:") ? playerId : pid(playerId), name: String(p.display_name), kind: playerId.startsWith("bot:") ? "bot" : "human" }; }) };
   }
   private isMember(id: string): boolean { return this.sql.exec("SELECT 1 FROM players WHERE telegram_id=?", id).toArray().length > 0; }
   private addEvent(event: unknown): void { this.sql.exec("INSERT INTO events(event,created_at) VALUES(?,?)", JSON.stringify(event), new Date().toISOString()); }
