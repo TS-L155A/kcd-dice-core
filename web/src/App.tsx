@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getValidSelectionOptions, scoreSelection } from 'kcd-dice-core';
 import type { DieInstance, GameAction, GameState } from 'kcd-dice-core';
 import Dice3D from './Dice3D';
+import Coin3D from './Coin3D';
 import './Dice3D.css';
 import { ArrowDownToLine, BookOpen, Copy, Dices, LogIn, RotateCw, ShieldAlert, Swords, Users, Wifi, WifiOff, X } from 'lucide-react';
 
@@ -385,10 +386,7 @@ export default function App() {
           <div className="table-inlay">
             <div className={`table-message ${coinTossPending || botThinking ? 'bot-thinking' : showingHumanPreview ? 'bot-thinking' : ''}`}>{coinTossPending ? 'СУДЬБА РЕШИТ, КТО НАЧНЁТ' : botThinking ? (botActionLabel || 'Соперник ходит…') : showingHumanPreview ? humanPreview!.actionLabel : isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
             {coinTossPending ? <div className="coin-toss-scene" aria-live="polite">
-              <div className={`coin ${room.coin_side === 'heads' ? 'coin-heads' : 'coin-tails'}`}>
-                <div className="coin-face coin-face-heads"><span>♔</span><small>ОРЁЛ</small></div>
-                <div className="coin-face coin-face-tails"><span>⚜</span><small>РЕШКА</small></div>
-              </div>
+              <Coin3D side={room.coin_side ?? 'heads'} />
               <div className="coin-result">Подбрасываем монету…</div>
               <div className="coin-winner-banner">Первый ход начинает <strong>{room.players.find(player => player.id === room.first_player_id)?.name ?? 'игрок'}</strong>!</div>
             </div> : <Dice3D
