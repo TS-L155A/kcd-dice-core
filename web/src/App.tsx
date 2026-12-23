@@ -125,7 +125,10 @@ export default function App() {
         socket.onmessage = event => {
           const message = JSON.parse(event.data) as ServerMessage;
           if (message.type === 'ROOM_UPDATED') acceptRoom(message.room);
-          if (message.type === 'BUST_WARNING') setNotice(message.message);
+          if (message.type === 'BUST_WARNING') {
+            setNotice(message.message);
+            window.setTimeout(() => setNotice(current => current === message.message ? '' : current), 2400);
+          }
           if (message.type === 'GAME_UPDATED') {
             for (const event of message.events) {
               if (event && typeof event === 'object' && 'type' in event && event.type === 'points_banked' && 'playerId' in event && 'bankedPoints' in event) {
