@@ -16,6 +16,9 @@ type Room = {
   players: { id: string; name: string; kind?: 'human' | 'bot' }[];
   host_id: string;
   target_score: 2000 | 4000 | 8000;
+  coin_side: "heads" | "tails" | null;
+  first_player_id: string | null;
+  coin_revealed: boolean;
 };
 
 type ServerMessage =
@@ -77,6 +80,7 @@ export default function App() {
   const canSelect = game?.status === 'awaiting_decision' && isMyTurn;
 
   const showingHumanPreview = !!humanPreview && humanPreview.playerId !== myId && !botThinking;
+  const coinTossPending = !!game && !!room && room.status === 'active' && !room.coin_revealed && !!room.first_player_id;
 
   useEffect(() => {
     if (!humanPreview || humanPreview.actionLabel === 'Выбирает кости…' || humanPreview.actionLabel === 'Думает над ходом…') return;
@@ -86,6 +90,20 @@ export default function App() {
     }, visibleMs);
     return () => window.clearTimeout(timer);
   }, [humanPreview]);
+
+  useEffect(() => {
+    if (!coinTossPending || !room?.code || !tg?.initData) return;
+    const timer = window.setTimeout(() => {
+      void api<Room>(`/api/rooms/${room.code}/coin-done`, { method: 'POST' })
+        .then(acceptRoom)
+        .catch(() => {
+          window.setTimeout(() => {
+            void api<Room>(`/api/rooms/${room.code}/coin-done`, { method: 'POST' }).then(acceptRoom).catch(() => undefined);
+          }, 700);
+        });
+    }, 2800);
+    return () => window.clearTimeout(timer);
+  }, [coinTossPending, room?.code, acceptRoom]);
 
   useEffect(() => {
     if (!room?.code || !game || !isMyTurn || !canSelect || !tg?.initData) return;
@@ -360,14 +378,21 @@ export default function App() {
         <section className="table-scene">
           <div className="table-caption"><span>THE OLD BOAR TAVERN</span><span>ХОД {game.turn.turnNumber}</span></div>
           <div className="table-inlay">
-            <div className={`table-message ${botThinking ? 'bot-thinking' : showingHumanPreview ? 'bot-thinking' : ''}`}>{botThinking ? (botActionLabel || 'Соперник ходит…') : showingHumanPreview ? humanPreview!.actionLabel : isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
-            <Dice3D
+            <div className={`table-message ${coinTossPending || botThinking ? 'bot-thinking' : showingHumanPreview ? 'bot-thinking' : ''}`}>{coinTossPending ? 'СУДЬБА РЕШИТ, КТО НАЧНЁТ' : botThinking ? (botActionLabel || 'Соперник ходит…') : showingHumanPreview ? humanPreview!.actionLabel : isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
+            {coinTossPending ? <div className="coin-toss-scene" aria-live="polite">
+              <div className={`coin ${room.coin_side === 'heads' ? 'coin-heads' : 'coin-tails'}`}>
+                <div className="coin-face coin-face-heads"><span>♔</span><small>ОРЁЛ</small></div>
+                <div className="coin-face coin-face-tails"><span>⚜</span><small>РЕШКА</small></div>
+              </div>
+              <div className="coin-result">Подбрасываем монету…</div>
+              <div className="coin-winner-banner">Первый ход начинает <strong>{room.players.find(player => player.id === room.first_player_id)?.name ?? 'игрок'}</strong>!</div>
+            </div> : <Dice3D
               dice={game.turn.dice}
               selectedIds={botThinking ? botPreviewIds : showingHumanPreview ? humanPreview!.selectedDieIds : selected}
               rolling={rolling}
               rollKey={rollKey}
               onDieClick={toggleDie}
-            />
+            />}
             {botThinking && botPreviewIds.length > 0 && <p className="table-hint bot-choice-hint">Выбрано костей: {botPreviewIds.length}</p>}
             {showingHumanPreview && humanPreview!.selectedDieIds.length > 0 && <p className="table-hint bot-choice-hint">Соперник выбрал костей: {humanPreview!.selectedDieIds.length}</p>}
             {!botThinking && game.status === 'awaiting_roll' && <p className="table-hint">{isMyTurn ? 'Все кости готовы к броску' : 'Соперник принимает решение'}</p>}
