@@ -395,7 +395,7 @@ export default function App() {
             {coinTossPending ? <div className={`coin-toss-scene ${coinAnimationFinished ? 'is-finished' : ''}`} aria-live="polite">
               <Coin3D side={room.coin_side ?? 'heads'} onComplete={() => setCoinAnimationFinished(true)} />
               <div className="coin-result">{coinAnimationFinished ? 'РЕЗУЛЬТАТ ОПРЕДЕЛЁН' : 'Подбрасываем монету…'}</div>
-              <div className="coin-winner-banner">Первый ход начинает <strong>{room.players.find(player => player.id === room.first_player_id)?.name ?? 'игрок'}</strong>!</div>
+              <div className="coin-winner-banner">Первый ход начинает <strong>{room.players.find(player => player.id === room.first_player_id)?.name ?? 'игрок'}</strong></div>
             </div> : <Dice3D
               dice={game.turn.dice}
               selectedIds={botThinking ? botPreviewIds : showingHumanPreview ? humanPreview!.selectedDieIds : selected}
