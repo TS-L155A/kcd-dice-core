@@ -1,4 +1,4 @@
-import { createGame, dispatch, GameError, type GameAction, type GameState } from "../../src/index.ts";
+import { createGame, dispatch, getActivePlayer, chooseBotAction, GameError, type GameAction, type GameState } from "../../src/index.ts";
 
 interface Env {
   ROOMS: DurableObjectNamespace;
@@ -37,7 +37,8 @@ async function verifyInitData(raw: string, token: string, maxAge: number): Promi
 }
 function displayName(user: TelegramUser): string { return [user.first_name, user.last_name].filter(Boolean).join(" ").slice(0, 80) || "Игрок"; }
 function newCode(): string {
-  return [...crypto.getRandomValues(new Uint8Array(5))].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  return [...crypto.getRandomValues(new Uint8Array(4))].map(v => alphabet[v & 31]).join("");
 }
 function stub(env: Env, code: string): DurableObjectStub { return env.ROOMS.get(env.ROOMS.idFromName(code)); }
 
@@ -53,7 +54,7 @@ export default {
     if (origin && (env.WEB_APP_ORIGIN === "*" || origin === env.WEB_APP_ORIGIN)) headers.set("Access-Control-Allow-Origin", origin);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
     if (url.pathname === "/health") return json({ status: "ok", runtime: "cloudflare-workers" });
-    const websocketPath = url.pathname.match(/^\/ws\/rooms\/([A-F0-9]{10})$/);
+    const websocketPath = url.pathname.match(/^\/ws\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))$/);
     if (websocketPath && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
       return stub(env, websocketPath[1]!).fetch("https://room.internal/ws" + url.search, { headers: { Upgrade: "websocket" } });
     }
@@ -72,13 +73,13 @@ export default {
       response = await stub(env, code).fetch("https://room.internal/create?code=" + code, { method: "POST", headers: headersToRoom });
     } else if (url.pathname === "/api/ws-ticket" && request.method === "POST") {
       const code = url.searchParams.get("code") ?? "";
-      response = /^[A-F0-9]{10}$/.test(code)
+      response = /^(?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10})$/.test(code)
         ? await stub(env, code).fetch("https://room.internal/ticket", { method: "POST", headers: headersToRoom })
         : json({ error: "INVALID_ROOM_CODE" }, 400);
     } else {
-      const match = url.pathname.match(/^\/api\/rooms\/([A-F0-9]{10})(?:\/(join|actions|events))?$/);
+      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events))?$/);
       if (match) {
-        const target = match[2] === "join" ? "join" : match[2] === "actions" ? "actions" : match[2] === "events" ? "events" : "room";
+        const target = match[2] === "join" ? "join" : match[2] === "actions" ? "actions" : match[2] === "events" ? "events" : match[2] === "bot" ? "bot" : "room";
         response = await stub(env, match[1]!).fetch("https://room.internal/" + target, {
           method: request.method, headers: headersToRoom,
           body: request.method === "POST" ? await request.text() : undefined,
@@ -104,7 +105,7 @@ export class GameRoom {
     const url = new URL(request.url), id = request.headers.get("X-Player-Id") ?? "";
     if (url.pathname === "/create" && request.method === "POST") {
       const code = url.searchParams.get("code") ?? "";
-      if (!id || !/^[A-F0-9]{10}$/.test(code)) return json({ error: "INVALID_CREATE" }, 400);
+      if (!id || !/^(?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10})$/.test(code)) return json({ error: "INVALID_CREATE" }, 400);
       this.state.storage.transactionSync(() => {
         this.sql.exec("INSERT INTO room(code,status,created_at) VALUES(?, 'waiting', ?)", code, new Date().toISOString());
         this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
@@ -135,6 +136,40 @@ export class GameRoom {
       this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
       return json(this.snapshot());
     }
+    if (url.pathname === "/bot" && request.method === "POST") {
+      if (!this.isMember(id)) return json({ error: "ROOM_NOT_FOUND" }, 404);
+      let difficulty: "easy" | "hard";
+      try {
+        const body = await request.json() as { difficulty?: string };
+        if (body.difficulty !== "easy" && body.difficulty !== "hard") return json({ error: "INVALID_BOT" }, 400);
+        difficulty = body.difficulty;
+      } catch { return json({ error: "INVALID_BOT" }, 400); }
+      const result = this.state.storage.transactionSync(() => {
+        const room = this.room();
+        const count = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players").toArray()[0]?.n ?? 0);
+        if (!room || room.status !== "waiting" || count !== 1) return "unavailable" as const;
+        const botId = difficulty === "hard" ? "bot:henry" : "bot:ptacek";
+        const botName = difficulty === "hard" ? "Генри" : "Птачек";
+        this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", botId, botName, new Date().toISOString());
+        const players = this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY joined_at").toArray();
+        const game = createGame({ players: players.map(p => {
+          const playerId = String(p.telegram_id);
+          const isBot = playerId.startsWith("bot:");
+          return { id: isBot ? playerId : pid(playerId), name: String(p.display_name), kind: isBot ? "bot" as const : "human" as const,
+            ...(isBot ? { botDifficulty: playerId === "bot:henry" ? "hard" as const : "easy" as const } : {}) };
+        }) });
+        this.sql.exec("UPDATE room SET status='active',game_state=?", JSON.stringify(game));
+        for (const event of game.events) this.addEvent(event);
+        return game as GameState;
+      });
+      if (result === "unavailable") return json({ error: "ROOM_UNAVAILABLE" }, 409);
+      const advanced = this.advanceBots(result);
+      this.sql.exec("UPDATE room SET status=?,game_state=?", advanced.state.status === "finished" ? "finished" : "active", JSON.stringify(advanced.state));
+      for (const event of advanced.events) this.addEvent(event);
+      this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
+      this.broadcast({ type: "GAME_UPDATED", state: advanced.state, events: advanced.events });
+      return json(this.snapshot());
+    }
     if (!this.isMember(id)) return json({ error: "ROOM_NOT_FOUND" }, 404);
     if (url.pathname === "/room" && request.method === "GET") return json(this.snapshot());
     if (url.pathname === "/ticket" && request.method === "POST") {
@@ -158,7 +193,7 @@ export class GameRoom {
     if (!room) return null;
     return { code: room.code, status: room.status, game_state: room.game_state ? JSON.parse(room.game_state) as GameState : null,
       created_at: this.sql.exec("SELECT created_at FROM room LIMIT 1").toArray()[0]?.created_at,
-      players: this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY joined_at").toArray().map(p => ({ id: pid(String(p.telegram_id)), name: String(p.display_name) })) };
+      players: this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY joined_at").toArray().map(p => { const playerId = String(p.telegram_id); return { id: playerId.startsWith("bot:") ? playerId : pid(playerId), name: String(p.display_name), kind: playerId.startsWith("bot:") ? "bot" : "human" }; }) };
   }
   private isMember(id: string): boolean { return this.sql.exec("SELECT 1 FROM players WHERE telegram_id=?", id).toArray().length > 0; }
   private addEvent(event: unknown): void { this.sql.exec("INSERT INTO events(event,created_at) VALUES(?,?)", JSON.stringify(event), new Date().toISOString()); }
@@ -172,9 +207,11 @@ export class GameRoom {
         const room = this.room();
         if (!room || room.status !== "active" || !room.game_state) throw new Error("ROOM_NOT_ACTIVE");
         const transition = dispatch(JSON.parse(room.game_state) as GameState, action, pid(id));
-        this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(transition.state), transition.state.status === "finished" ? "finished" : "active");
-        for (const event of transition.events) this.addEvent(event);
-        return { state: transition.state, events: transition.events };
+        const advanced = this.advanceBots(transition.state);
+        const events = [...transition.events, ...advanced.events];
+        this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(advanced.state), advanced.state.status === "finished" ? "finished" : "active");
+        for (const event of advanced.events) this.addEvent(event);
+        return { state: advanced.state, events };
       });
       this.broadcast({ type: "GAME_UPDATED", ...result });
       return json(result);
@@ -183,6 +220,19 @@ export class GameRoom {
       if (error instanceof Error && error.message === "ROOM_NOT_ACTIVE") return json({ error: error.message }, 409);
       throw error;
     }
+  }
+  private advanceBots(initial: GameState): { state: GameState; events: GameState["events"] } {
+    let state = initial;
+    const events: GameState["events"][number][] = [];
+    for (let step = 0; step < 100 && state.status !== "finished"; step += 1) {
+      const active = getActivePlayer(state);
+      if (active.kind !== "bot") break;
+      const action = chooseBotAction(state, active.botDifficulty);
+      const result = dispatch(state, action, active.id);
+      state = result.state;
+      events.push(...result.events);
+    }
+    return { state, events };
   }
   private connectWebSocket(request: Request): Response {
     const ticket = new URL(request.url).searchParams.get("ticket") ?? "";
