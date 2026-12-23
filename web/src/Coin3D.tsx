@@ -18,7 +18,7 @@ export default function Coin3D({ side }: Props) {
     let model: THREE.Group | null = null;
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-    camera.position.set(0, 0, 7.2);
+    camera.position.set(0, 0, 4.5);
     camera.lookAt(0, 0, 0);
 
     scene.add(new THREE.AmbientLight(0xffe8bd, 1.7));
