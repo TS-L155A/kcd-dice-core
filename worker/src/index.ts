@@ -279,7 +279,6 @@ export class GameRoom {
         if (action.type === "FORFEIT") {
           this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds: [], actionLabel: "Соперник пропускает ход…" });
           await delay(AI_ACTION_DELAY_MS);
-          const beforeRoll = state;
           const result = dispatch(state, action, active.id);
           state = result.state;
           events.push(...result.events);
@@ -294,6 +293,7 @@ export class GameRoom {
         }
         if (action.type === "ROLL_DICE") {
           this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds: [], actionLabel: "Бросает кости…" });
+          const beforeRoll = state;
           const result = dispatch(state, action, active.id);
           state = result.state;
           events.push(...result.events);
@@ -309,14 +309,14 @@ export class GameRoom {
             const rolledValues = rolledEvent?.type === "dice_rolled"
               ? new Map(rolledEvent.rolledDice.map(die => [die.id, die.value]))
               : new Map<string, number>();
-            const visualDice = state.turn.dice.map(die => {
+            const visualDice = beforeRoll.turn.dice.map(die => {
               const value = rolledValues.get(die.id);
               return value === undefined ? die : { ...die, value, status: "rolled" as const };
             });
             const visualState: GameState = {
               ...beforeRoll,
               status: "awaiting_decision",
-              turn: { ...beforeRoll.turn, rollNumber: state.turn.rollNumber + 1, dice: visualDice },
+              turn: { ...beforeRoll.turn, rollNumber: beforeRoll.turn.rollNumber + 1, dice: visualDice },
             };
             this.broadcast({ type: "GAME_UPDATED", state: visualState, events: result.events, roll: true, botPassPending: true });
           } else {
