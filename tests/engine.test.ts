@@ -3,13 +3,18 @@ import {
   createDieDefinition,
   createGame,
   createSeededRng,
-  dispatch,
+  dispatch as dispatchWithActor,
   GameError,
   getActivePlayer,
   type DieFace,
+  type GameAction,
   type GameState,
   type Rng,
 } from '../src/index.js';
+
+function dispatch(state: GameState, action: GameAction, rng?: Rng) {
+  return dispatchWithActor(state, action, getActivePlayer(state).id, rng);
+}
 
 /**
  * Helper RNG that emits exact die faces in sequence (mapping face f to sample in [(f-1)/6, f/6)).
@@ -288,6 +293,42 @@ describe('engine', () => {
     expect(end.state.finishReason).toBe('score_target');
   });
 
+  it('retains events from only the five most recent turns', () => {
+    let state = createGame({
+      players: [
+        { id: 'p1', name: 'Alice', kind: 'human' },
+        { id: 'p2', name: 'Bob', kind: 'human' },
+      ],
+      startingPlayerIndex: 0,
+    });
+    const noScoringFaces = createFixedFacesRng([2, 3, 4, 2, 3, 4]);
+
+    for (let i = 0; i < 7; i += 1) {
+      state = dispatch(state, { type: 'ROLL_DICE' }, noScoringFaces).state;
+    }
+
+    expect(state.turn.turnNumber).toBe(8);
+    expect(state.events.length).toBeGreaterThan(0);
+    expect(state.events.every((event) => event.turnNumber >= 4)).toBe(true);
+  });
+
+  it('rejects actions from a non-active or unknown player', () => {
+    const state = createGame({
+      players: [
+        { id: 'p1', name: 'Alice', kind: 'human' },
+        { id: 'p2', name: 'Bob', kind: 'human' },
+      ],
+      startingPlayerIndex: 0,
+    });
+
+    expect(() => dispatchWithActor(state, { type: 'ROLL_DICE' }, 'p2')).toThrowError(
+      'cannot act during player',
+    );
+    expect(() => dispatchWithActor(state, { type: 'ROLL_DICE' }, 'missing')).toThrowError(
+      'Unknown actor player id',
+    );
+  });
+
   it('handles forfeit in 2-player and 3-player games', () => {
     const duel = createGame({
       players: [
@@ -296,7 +337,7 @@ describe('engine', () => {
       ],
       startingPlayerIndex: 0,
     });
-    const duelEnd = dispatch(duel, { type: 'FORFEIT', playerId: 'p1' });
+    const duelEnd = dispatchWithActor(duel, { type: 'FORFEIT' }, 'p1');
     expect(duelEnd.state.status).toBe('finished');
     expect(duelEnd.state.winnerId).toBe('p2');
     expect(duelEnd.state.finishReason).toBe('forfeit');
@@ -309,7 +350,7 @@ describe('engine', () => {
       ],
       startingPlayerIndex: 0,
     });
-    const afterP1Forfeit = dispatch(trio, { type: 'FORFEIT', playerId: 'p1' }).state;
+    const afterP1Forfeit = dispatchWithActor(trio, { type: 'FORFEIT' }, 'p1').state;
     expect(afterP1Forfeit.status).toBe('awaiting_roll');
     expect(getActivePlayer(afterP1Forfeit).id).toBe('p2');
     expect(afterP1Forfeit.players[0]!.forfeited).toBe(true);

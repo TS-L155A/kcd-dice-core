@@ -315,7 +315,7 @@ export function playBotTurn(
       return { state: current, events: collectedEvents };
     }
     const action = chooseBotAction(current, options?.difficultyOverride);
-    const result = dispatch(current, action, rng);
+    const result = dispatch(current, action, getActivePlayer(current).id, rng);
     current = result.state;
     collectedEvents.push(...result.events);
   }
@@ -342,7 +342,7 @@ export function simulateBotGame(
       return { state: current, events: collectedEvents };
     }
     const action = chooseBotAction(current);
-    const result = dispatch(current, action, rng);
+    const result = dispatch(current, action, getActivePlayer(current).id, rng);
     current = result.state;
     collectedEvents.push(...result.events);
   }

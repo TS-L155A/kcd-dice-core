@@ -119,6 +119,7 @@ export type FinishReason = 'score_target' | 'forfeit' | 'draw';
 export type GameEvent =
   | {
       readonly type: 'game_started';
+      readonly turnNumber: number;
       readonly startingPlayerId: string;
       readonly playerOrder: readonly string[];
       readonly targetScore: number;
@@ -161,6 +162,7 @@ export type GameEvent =
     }
   | {
       readonly type: 'final_round_started';
+      readonly turnNumber: number;
       readonly triggeredByPlayerId: string;
       readonly scoreToBeat: number;
       readonly remainingPlayerIds: readonly string[];
@@ -178,6 +180,7 @@ export type GameEvent =
     }
   | {
       readonly type: 'game_finished';
+      readonly turnNumber: number;
       readonly reason: FinishReason;
       readonly winnerId: string | null;
       readonly winnerIds: readonly string[];
@@ -197,6 +200,7 @@ export interface GameState {
   readonly winnerIds: readonly string[];
   readonly isDraw: boolean;
   readonly finishReason: FinishReason | null;
+  /** Events from the latest transition only; persist DispatchResult.events separately for full history. */
   readonly events: readonly GameEvent[];
 }
 
@@ -204,7 +208,7 @@ export type GameAction =
   | { readonly type: 'ROLL_DICE' }
   | { readonly type: 'KEEP_AND_ROLL'; readonly selectedDieIds: readonly string[] }
   | { readonly type: 'KEEP_AND_BANK'; readonly selectedDieIds: readonly string[] }
-  | { readonly type: 'FORFEIT'; readonly playerId: string };
+  | { readonly type: 'FORFEIT' };
 
 export interface DispatchResult {
   readonly state: GameState;
@@ -223,7 +227,8 @@ export type GameErrorCode =
   | 'INVALID_SELECTION'
   | 'BELOW_MIN_BANK_SCORE'
   | 'UNKNOWN_PLAYER'
-  | 'PLAYER_ALREADY_FORFEITED';
+  | 'PLAYER_ALREADY_FORFEITED'
+  | 'UNAUTHORIZED_ACTION';
 
 export class GameError extends Error {
   public readonly code: GameErrorCode;

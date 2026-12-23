@@ -2,7 +2,7 @@
 
 Чистая игровая логика игры в кости по образцу мини-игры из **Kingdom Come: Deliverance II** (Farkle) на TypeScript — без привязки к интерфейсу, базе данных и Telegram.
 
-Ядро реализовано как детерминированная конечная машина `(state, action, rng) => { state, events }` с полностью сериализуемым состоянием в JSON, чтобы его можно было использовать одновременно на бэкенде Telegram-бота и в клиенте Telegram Mini App.
+Ядро реализовано как детерминированная конечная машина `dispatch(state, action, actorPlayerId, rng) => { state, events }` с полностью сериализуемым состоянием в JSON. `actorPlayerId` — доверенный ID игрока, который сервер определяет по аутентифицированному пользователю. Не принимайте его из `callback_data` или другого клиентского ввода. `DispatchResult.events` содержит события только текущего перехода; `GameState.events` хранит события пяти последних ходов, а не всю историю партии. Полную историю при необходимости сохраняйте отдельно на сервере.
 
 ## Правила игры
 
@@ -117,8 +117,11 @@ let pvp = createGame(
   rng,
 );
 
-const roll = dispatch(pvp, { type: 'ROLL_DICE' }, rng);
+const roll = dispatch(pvp, { type: 'ROLL_DICE' }, 'u1', rng);
 pvp = roll.state;
+// actorPlayerId сервер определяет по аутентифицированному Telegram-пользователю,
+// а не принимает из callback_data. Сдаться можно только от своего имени:
+// dispatch(pvp, { type: 'FORFEIT' }, 'u1', rng);
 // Инкрементальные события для отправки в UI/Telegram: roll.events
 ```
 
@@ -138,3 +141,8 @@ npm run build       # Сборка пакета в dist/
 - Особые шулерские кости, значки (badges), «Голова дьявола» (джокер).
 - Ставки и экономика.
 - Telegram Bot / Telegram Mini App с использованием этого пакета.
+
+
+## Telegram Mini App hosting
+
+The multiplayer deployment uses Cloudflare Pages for the React/Vite frontend and Cloudflare Workers + Durable Objects for the API and live rooms. Each room owns its SQLite state and WebSocket connections; the TypeScript game engine remains shared from src/. See worker/README.md for setup and deployment. The server/ Fastify + PostgreSQL implementation is retained temporarily as the previous backend reference and is not part of the Cloudflare deployment.
