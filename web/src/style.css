@@ -158,3 +158,47 @@ button:focus-visible, input:focus-visible {
   animation-iteration-count: 1 !important;
   will-change: transform;
 }
+
+
+/* One transparent WebGL canvas renders all six dice; buttons remain the touch targets. */
+.dice-3d-tray { position: relative; isolation: isolate; }
+.dice-3d-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.die-hit-target {
+  position: relative;
+  z-index: 2;
+  width: 57px;
+  height: 57px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  opacity: 1;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.die-hit-target:disabled { opacity: 1; }
+.die-hit-target.is-held,
+.die-hit-target.is-held:disabled { opacity: .4; }
+.die-hit-target.is-selected {
+  transform: translateY(-5px);
+  border-color: #e7bd70;
+  background: #e7bd7010;
+  box-shadow: 0 0 0 2px #e7bd7033, 0 0 14px #e7b95a66;
+}
+.die-hit-target:focus-visible {
+  outline: 2px solid var(--gold-light);
+  outline-offset: 2px;
+}
+@media (max-width: 390px) {
+  .die-hit-target { width: 48px; height: 53px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .die-hit-target.is-selected { transition: none; }
+}
