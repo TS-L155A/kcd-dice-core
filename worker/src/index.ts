@@ -99,6 +99,9 @@ export default {
   },
 };
 
+const AI_START_DELAY_MS = 1000;
+const AI_ACTION_DELAY_MS = 500;
+const AI_ROLL_ANIMATION_MS = 1600;
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 export class GameRoom {
@@ -267,12 +270,27 @@ export class GameRoom {
           announcedTurn = state.turn.turnNumber;
           completedAction = false;
           this.broadcast({ type: "BOT_TURN_STARTED" });
-          await delay(1000);
+          await delay(AI_START_DELAY_MS);
         } else if (completedAction) {
-          await delay(500);
+          await delay(AI_ACTION_DELAY_MS);
         }
 
         const action = chooseBotAction(state, active.botDifficulty);
+        if (action.type === "FORFEIT") {
+          this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds: [], actionLabel: "Соперник пропускает ход…" });
+          await delay(AI_ACTION_DELAY_MS);
+          const result = dispatch(state, action, active.id);
+          state = result.state;
+          events.push(...result.events);
+          this.state.storage.transactionSync(() => {
+            const room = this.room();
+            if (room) this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(state), state.status === "finished" ? "finished" : "active");
+            for (const event of result.events) this.addEvent(event);
+          });
+          this.broadcast({ type: "GAME_UPDATED", state, events: result.events });
+          completedAction = true;
+          continue;
+        }
         if (action.type === "ROLL_DICE") {
           this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds: [], actionLabel: "Бросает кости…" });
           const result = dispatch(state, action, active.id);
@@ -283,11 +301,17 @@ export class GameRoom {
             if (room) this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(state), state.status === "finished" ? "finished" : "active");
             for (const event of result.events) this.addEvent(event);
           });
-          if (result.events.some(event => event.type === "turn_busted")) {
+          const botBusted = result.events.some(event => event.type === "turn_busted");
+          if (botBusted) {
             this.broadcast({ type: "BUST_WARNING", message: "Нет доступных комбинаций! Ход передаётся сопернику…" });
           }
-          this.broadcast({ type: "GAME_UPDATED", state, events: result.events, roll: true });
-          await delay(1600);
+          this.broadcast({ type: "GAME_UPDATED", state, events: result.events, roll: true, botPassPending: botBusted });
+          await delay(AI_ROLL_ANIMATION_MS);
+          if (botBusted) {
+            this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds: [], actionLabel: "Соперник пропускает ход…" });
+            await delay(AI_ACTION_DELAY_MS);
+            this.broadcast({ type: "BOT_TURN_FINISHED" });
+          }
         } else {
           const selectedDieIds = [...action.selectedDieIds];
           const actionLabel = action.type === "KEEP_AND_BANK" ? "Забирает очки…" : "Оставляет кости и бросает…";
