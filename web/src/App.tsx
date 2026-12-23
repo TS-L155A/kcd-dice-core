@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getValidSelectionOptions } from 'kcd-dice-core';
 import type { DieInstance, GameAction, GameState } from 'kcd-dice-core';
 import Dice3D from './Dice3D';
+import './Dice3D.css';
 import { ArrowDownToLine, ArrowLeft, Copy, Dices, LogIn, RotateCw, ShieldAlert, Swords, Users, Wifi, WifiOff } from 'lucide-react';
 
 const API = (import.meta.env.VITE_API_URL || window.location.origin).replace(/\/$/, '');

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { DieInstance } from 'kcd-dice-core';
 
 type Props = {
@@ -22,96 +22,74 @@ const FACE_ROTATIONS: Record<number, [number, number, number]> = {
   6: [Math.PI, 0, 0],
 };
 
-function addFacePips(
-  instancedPips: THREE.InstancedMesh,
+const FACE_PATTERNS: Record<number, [number, number][]> = {
+  1: [[0, 0]],
+  2: [[-0.22, -0.22], [0.22, 0.22]],
+  3: [[-0.22, -0.22], [0, 0], [0.22, 0.22]],
+  4: [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]],
+  5: [[-0.22, -0.22], [0.22, -0.22], [0, 0], [-0.22, 0.22], [0.22, 0.22]],
+  6: [[-0.22, -0.22], [-0.22, 0], [-0.22, 0.22], [0.22, -0.22], [0.22, 0], [0.22, 0.22]],
+};
+
+function addPips(
+  mesh: THREE.InstancedMesh,
   normal: THREE.Vector3,
   axisU: THREE.Vector3,
   axisV: THREE.Vector3,
   value: number,
-  halfSize: number,
-  nextPipIndex: { value: number },
+  index: { value: number },
 ) {
-  const corners: [number, number][] = [
-    [-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22],
-  ];
-  const patterns: Record<number, [number, number][]> = {
-    1: [[0, 0]],
-    2: [[-0.22, -0.22], [0.22, 0.22]],
-    3: [[-0.22, -0.22], [0, 0], [0.22, 0.22]],
-    4: corners,
-    5: [...corners, [0, 0]],
-    6: [[-0.22, -0.22], [-0.22, 0], [-0.22, 0.22], [0.22, -0.22], [0.22, 0], [0.22, 0.22]],
-  };
-
-  for (const [u, v] of patterns[value]!) {
-    const position = normal.clone().multiplyScalar(halfSize - 0.012)
+  const orientation = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+  for (const [u, v] of FACE_PATTERNS[value]!) {
+    const position = normal.clone().multiplyScalar(0.505)
       .addScaledVector(axisU, u)
       .addScaledVector(axisV, v);
     const matrix = new THREE.Matrix4().compose(
       position,
-      new THREE.Quaternion(),
-      new THREE.Vector3(1, 1, 1),
+      orientation,
+      new THREE.Vector3(0.073, 0.073, 0.018),
     );
-    instancedPips.setMatrixAt(nextPipIndex.value++, matrix);
+    mesh.setMatrixAt(index.value++, matrix);
   }
 }
 
 function makeDieGroup(
-  template: THREE.Group,
-  size: THREE.Vector3,
-  center: THREE.Vector3,
-  material: THREE.MeshStandardMaterial,
+  cubeGeometry: RoundedBoxGeometry,
   pipGeometry: THREE.SphereGeometry,
+  bodyMaterial: THREE.MeshStandardMaterial,
   pipMaterial: THREE.MeshStandardMaterial,
 ) {
   const group = new THREE.Group();
-  const model = template.clone(true);
-  const maxDimension = Math.max(size.x, size.y, size.z);
-
-  model.scale.setScalar(1 / maxDimension);
-  model.position.copy(center).multiplyScalar(-1 / maxDimension);
-  model.traverse(object => {
-    if ((object as THREE.Mesh).isMesh) {
-      const mesh = object as THREE.Mesh;
-      mesh.material = material;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-    }
-  });
-  group.add(model);
-
-  const halfX = size.x / maxDimension / 2;
-  const halfY = size.y / maxDimension / 2;
-  const halfZ = size.z / maxDimension / 2;
+  const body = new THREE.Mesh(cubeGeometry, bodyMaterial);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
 
   const pips = new THREE.InstancedMesh(pipGeometry, pipMaterial, 21);
-  const nextPipIndex = { value: 0 };
-  addFacePips(pips, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), 1, halfY, nextPipIndex);
-  addFacePips(pips, new THREE.Vector3(0, -1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), 6, halfY, nextPipIndex);
-  addFacePips(pips, new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), 2, halfZ, nextPipIndex);
-  addFacePips(pips, new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), 5, halfZ, nextPipIndex);
-  addFacePips(pips, new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0), 3, halfX, nextPipIndex);
-  addFacePips(pips, new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), 4, halfX, nextPipIndex);
-  pips.count = nextPipIndex.value;
+  const index = { value: 0 };
+  addPips(pips, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), 1, index);
+  addPips(pips, new THREE.Vector3(0, -1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), 6, index);
+  addPips(pips, new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), 2, index);
+  addPips(pips, new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), 5, index);
+  addPips(pips, new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0), 3, index);
+  addPips(pips, new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), 4, index);
+  pips.count = index.value;
   pips.instanceMatrix.needsUpdate = true;
-  pips.castShadow = true;
   group.add(pips);
 
-  group.scale.setScalar(34);
+  // 44 world units gives the dice a noticeably larger footprint than the imported model.
+  group.scale.setScalar(44);
   return group;
 }
 
 export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick }: Props) {
-  const [modelReady, setModelReady] = useState(false);
   const trayRef = useRef<HTMLDivElement>(null);
-  const layoutRef = useRef<(() => void) | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const groupsRef = useRef<Map<string, DieGroup>>(new Map());
-  const modelDataRef = useRef<{ template: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; material: THREE.MeshStandardMaterial; pipGeometry: THREE.SphereGeometry; pipMaterial: THREE.MeshStandardMaterial } | null>(null);
   const syncGroupsRef = useRef<(() => void) | null>(null);
+  const layoutRef = useRef<(() => void) | null>(null);
   const diceRef = useRef(dice);
-  const sceneRef = useRef<THREE.Scene | null>(null);
   const renderRef = useRef<(() => void) | null>(null);
   const animationRef = useRef<number | null>(null);
 
@@ -127,11 +105,11 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
     camera.position.set(0, 180, 500);
     camera.lookAt(0, 0, 0);
 
-    scene.add(new THREE.AmbientLight(0xffffff, 2.0));
-    const keyLight = new THREE.DirectionalLight(0xfff1d8, 3.0);
+    scene.add(new THREE.AmbientLight(0xffffff, 1.8));
+    const keyLight = new THREE.DirectionalLight(0xfff1d8, 2.7);
     keyLight.position.set(-130, 210, 260);
     scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight(0xffffff, 1.1);
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.9);
     fillLight.position.set(160, 40, 180);
     scene.add(fillLight);
 
@@ -144,22 +122,21 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.08;
     renderer.setClearColor(0x000000, 0);
 
-    const diceMaterial = new THREE.MeshStandardMaterial({
+    const cubeGeometry = new RoundedBoxGeometry(1, 1, 1, 5, 0.075);
+    const pipGeometry = new THREE.SphereGeometry(1, 20, 14);
+    const bodyMaterial = new THREE.MeshStandardMaterial({
       color: 0xf0e6d4,
-      roughness: 0.34,
-      metalness: 0.015,
+      roughness: 0.4,
+      metalness: 0.01,
     });
     const pipMaterial = new THREE.MeshStandardMaterial({
       color: 0x29221b,
-      roughness: 0.48,
-      metalness: 0.02,
+      roughness: 0.55,
+      metalness: 0,
     });
-    const pipGeometry = new THREE.SphereGeometry(0.058, 16, 12);
-
-    sceneRef.current = scene;
 
     const render = () => renderer.render(scene, camera);
     renderRef.current = render;
@@ -177,7 +154,6 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       const tilt = Math.atan2(180, 500);
       const verticalCorrection = Math.cos(tilt);
       const trayRect = tray.getBoundingClientRect();
-
       diceRef.current.forEach((die, index) => {
         const entry = groupsRef.current.get(die.id);
         const button = buttonRefs.current[index];
@@ -185,24 +161,20 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
         const rect = button.getBoundingClientRect();
         entry.group.position.set(
           rect.left + rect.width / 2 - trayRect.left - width / 2,
-          (height / 2 - (rect.top + rect.height / 2 - trayRect.top)) / verticalCorrection ,
+          (height / 2 - (rect.top + rect.height / 2 - trayRect.top)) / verticalCorrection,
           0,
         );
-  
       });
       render();
     };
     layoutRef.current = updateLayout;
 
     const syncGroups = () => {
-      const data = modelDataRef.current;
-      if (!data) return;
       const activeIds = new Set(diceRef.current.map(die => die.id));
       for (const die of diceRef.current) {
         if (groupsRef.current.has(die.id)) continue;
-        const group = makeDieGroup(data.template, data.size, data.center, data.material, data.pipGeometry, data.pipMaterial);
-        const rotation = FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!;
-        group.rotation.set(...rotation);
+        const group = makeDieGroup(cubeGeometry, pipGeometry, bodyMaterial, pipMaterial);
+        group.rotation.set(...(FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!));
         scene.add(group);
         groupsRef.current.set(die.id, { group });
       }
@@ -216,59 +188,29 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
     };
     syncGroupsRef.current = syncGroups;
 
-    const loader = new GLTFLoader();
-    let disposed = false;
-    loader.load(
-      `${import.meta.env.BASE_URL}models/onedice.glb`,
-      gltf => {
-        if (disposed) return;
-        const template = gltf.scene;
-        const bounds = new THREE.Box3().setFromObject(template);
-        modelDataRef.current = {
-          template,
-          size: bounds.getSize(new THREE.Vector3()),
-          center: bounds.getCenter(new THREE.Vector3()),
-          material: diceMaterial,
-          pipGeometry,
-          pipMaterial,
-        };
-        syncGroups();
-        setModelReady(true);
-      },
-      undefined,
-      () => {
-        // Keep the HTML hit targets usable if the model cannot be loaded.
-      },
-    );
-
+    syncGroups();
     const observer = new ResizeObserver(updateLayout);
     observer.observe(tray);
     window.addEventListener('resize', updateLayout);
 
     return () => {
-      disposed = true;
       observer.disconnect();
       window.removeEventListener('resize', updateLayout);
       if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
       renderer.dispose();
+      cubeGeometry.dispose();
       pipGeometry.dispose();
-      diceMaterial.dispose();
+      bodyMaterial.dispose();
       pipMaterial.dispose();
       groupsRef.current.clear();
       scene.clear();
-      sceneRef.current = null;
       renderRef.current = null;
       layoutRef.current = null;
       syncGroupsRef.current = null;
-      modelDataRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    const scene = sceneRef.current;
-    const templateReady = groupsRef.current.size > 0;
-    if (!scene || !templateReady) return;
-
     syncGroupsRef.current?.();
     layoutRef.current?.();
     renderRef.current?.();
@@ -313,7 +255,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       }
     };
     animationRef.current = requestAnimationFrame(animate);
-  }, [rollKey, modelReady]);
+  }, [rollKey]);
 
   useEffect(() => {
     if (!rolling) renderRef.current?.();
