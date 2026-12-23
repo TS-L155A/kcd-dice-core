@@ -97,14 +97,6 @@ function makeDieGroup(
   pips.castShadow = true;
   group.add(pips);
 
-  const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(0.62, 32),
-    new THREE.MeshBasicMaterial({ color: 0x090604, transparent: true, opacity: 0.28, depthWrite: false }),
-  );
-  shadow.position.set(0, -halfY - 0.035, -0.56);
-  shadow.scale.set(1, 0.52, 1);
-  group.add(shadow);
-
   group.scale.setScalar(34);
   return group;
 }
