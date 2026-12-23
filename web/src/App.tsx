@@ -18,7 +18,9 @@ type Room = {
 
 type ServerMessage =
   | { type: 'ROOM_UPDATED'; room: Room }
-  | { type: 'GAME_UPDATED'; state: GameState; events: unknown[] }
+  | { type: 'GAME_UPDATED'; state: GameState; events: unknown[]; roll?: boolean }
+  | { type: 'BOT_TURN_STARTED' }
+  | { type: 'BOT_ACTION_PREVIEW'; selectedDieIds: string[]; actionLabel: string }
   | { type: 'BUST_WARNING'; message: string };
 
 function authHeaders(): HeadersInit {
@@ -40,6 +42,9 @@ export default function App() {
   const [selected, setSelected] = useState<string[]>([]);
   const [rolling, setRolling] = useState(false);
   const [rollKey, setRollKey] = useState(0);
+  const [botThinking, setBotThinking] = useState(false);
+  const [botActionLabel, setBotActionLabel] = useState('');
+  const [botPreviewIds, setBotPreviewIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
@@ -106,6 +111,16 @@ export default function App() {
         socket.onmessage = event => {
           const message = JSON.parse(event.data) as ServerMessage;
           if (message.type === 'ROOM_UPDATED') acceptRoom(message.room);
+          if (message.type === 'BOT_TURN_STARTED') {
+            setBotThinking(true);
+            setBotActionLabel('Соперник ходит…');
+            setBotPreviewIds([]);
+          }
+          if (message.type === 'BOT_ACTION_PREVIEW') {
+            setBotThinking(true);
+            setBotActionLabel(message.actionLabel);
+            setBotPreviewIds(message.selectedDieIds);
+          }
           if (message.type === 'BUST_WARNING') {
             setNotice(message.message);
             window.setTimeout(() => setNotice(current => current === message.message ? '' : current), 2400);
@@ -120,6 +135,18 @@ export default function App() {
             setGame(message.state);
             setRoom(current => current ? { ...current, status: message.state.status === 'finished' ? 'finished' : 'active', game_state: message.state } : current);
             setSelected([]);
+            const nextPlayer = message.state.players[message.state.activePlayerIndex];
+            const botStillActive = message.state.status !== 'finished' && nextPlayer?.kind === 'bot';
+            setBotThinking(botStillActive);
+            if (!botStillActive) {
+              setBotActionLabel('');
+              setBotPreviewIds([]);
+            }
+            if (message.roll) {
+              setRolling(true);
+              setRollKey(current => current + 1);
+              window.setTimeout(() => setRolling(false), 1600);
+            }
           }
         };
       } catch {
@@ -138,10 +165,7 @@ export default function App() {
     if (!room || busy) return;
     setBusy(true);
     setError('');
-    if (animate) {
-      setRolling(true);
-      tg?.HapticFeedback?.impactOccurred('medium');
-    }
+    if (animate) tg?.HapticFeedback?.impactOccurred('medium');
     try {
       const result = await api<{ state: GameState; events: unknown[] }>(`/api/rooms/${room.code}/actions`, {
         method: 'POST', body: JSON.stringify(action),
@@ -149,10 +173,7 @@ export default function App() {
       setGame(result.state);
       setRoom(current => current ? { ...current, status: result.state.status === 'finished' ? 'finished' : 'active', game_state: result.state } : current);
       setSelected([]);
-      if (animate) {
-        setRollKey(current => current + 1);
-        await new Promise(resolve => window.setTimeout(resolve, 1650));
-      }
+
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось выполнить действие');
     } finally {
@@ -273,16 +294,17 @@ export default function App() {
         <section className="table-scene">
           <div className="table-caption"><span>THE OLD BOAR TAVERN</span><span>ХОД {game.turn.turnNumber}</span></div>
           <div className="table-inlay">
-            <div className="table-message">{isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
+            <div className={`table-message ${botThinking ? 'bot-thinking' : ''}`}>{botThinking ? (botActionLabel || 'Соперник ходит…') : isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
             <Dice3D
               dice={game.turn.dice}
-              selectedIds={selected}
+              selectedIds={botThinking ? botPreviewIds : selected}
               rolling={rolling}
               rollKey={rollKey}
               onDieClick={toggleDie}
             />
-            {game.status === 'awaiting_roll' && <p className="table-hint">{isMyTurn ? 'Все кости готовы к броску' : 'Соперник принимает решение'}</p>}
-            {game.status === 'awaiting_decision' && <p className="table-hint">{isMyTurn ? 'Выбери очковые кости на столе' : 'Ожидаем выбор соперника'}</p>}
+            {botThinking && botPreviewIds.length > 0 && <p className="table-hint bot-choice-hint">Выбрано костей: {botPreviewIds.length}</p>}
+            {!botThinking && game.status === 'awaiting_roll' && <p className="table-hint">{isMyTurn ? 'Все кости готовы к броску' : 'Соперник принимает решение'}</p>}
+            {!botThinking && game.status === 'awaiting_decision' && <p className="table-hint">{isMyTurn ? 'Выбери очковые кости на столе' : 'Ожидаем выбор соперника'}</p>}
           </div>
           <div className="table-score"><span>ОЧКИ ЭТОГО ХОДА</span><strong>{(game.turn.turnScore + selectedPoints).toLocaleString('ru-RU')}</strong></div>
           {selected.length > 0 && <div className={`selection-preview ${score ? '' : 'is-invalid'}`}>
