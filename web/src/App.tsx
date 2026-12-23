@@ -77,9 +77,10 @@ export default function App() {
 
   useEffect(() => {
     if (!humanPreview || humanPreview.actionLabel === 'Выбирает кости…' || humanPreview.actionLabel === 'Думает над ходом…') return;
+    const visibleMs = humanPreview.actionLabel === 'Бросает кости…' ? 1700 : 650;
     const timer = window.setTimeout(() => {
       setHumanPreview(current => current === humanPreview ? null : current);
-    }, 650);
+    }, visibleMs);
     return () => window.clearTimeout(timer);
   }, [humanPreview]);
 
