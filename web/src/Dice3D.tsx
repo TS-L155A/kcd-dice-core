@@ -119,15 +119,11 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
   const modelDataRef = useRef<{ template: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; material: THREE.MeshStandardMaterial; pipGeometry: THREE.SphereGeometry; pipMaterial: THREE.MeshStandardMaterial } | null>(null);
   const syncGroupsRef = useRef<(() => void) | null>(null);
   const diceRef = useRef(dice);
-  const selectedRef = useRef(selectedIds);
-  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
-  const cameraRef = useRef<THREE.OrthographicCamera | null>(null);
   const renderRef = useRef<(() => void) | null>(null);
   const animationRef = useRef<number | null>(null);
 
   diceRef.current = dice;
-  selectedRef.current = selectedIds;
 
   useEffect(() => {
     const tray = trayRef.current;
@@ -172,8 +168,6 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
     const pipGeometry = new THREE.SphereGeometry(0.058, 16, 12);
 
     sceneRef.current = scene;
-    cameraRef.current = camera;
-    rendererRef.current = renderer;
 
     const render = () => renderer.render(scene, camera);
     renderRef.current = render;
@@ -270,9 +264,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       pipMaterial.dispose();
       groupsRef.current.clear();
       scene.clear();
-      rendererRef.current = null;
       sceneRef.current = null;
-      cameraRef.current = null;
       renderRef.current = null;
       layoutRef.current = null;
       syncGroupsRef.current = null;
