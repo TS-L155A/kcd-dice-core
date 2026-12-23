@@ -23,13 +23,12 @@ const FACE_ROTATIONS: Record<number, [number, number, number]> = {
 };
 
 function addFacePips(
-  parent: THREE.Group,
+  instancedPips: THREE.InstancedMesh,
   normal: THREE.Vector3,
   axisU: THREE.Vector3,
   axisV: THREE.Vector3,
   value: number,
   halfSize: number,
-  instancedPips: THREE.InstancedMesh,
   nextPipIndex: { value: number },
 ) {
   const corners: [number, number][] = [
