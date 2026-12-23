@@ -18,7 +18,7 @@ type Room = {
 
 type ServerMessage =
   | { type: 'ROOM_UPDATED'; room: Room }
-  | { type: 'GAME_UPDATED'; state: GameState; events: unknown[]; roll?: boolean }
+  | { type: 'GAME_UPDATED'; state: GameState; events: unknown[]; roll?: boolean; botPassPending?: boolean }
   | { type: 'BOT_TURN_STARTED' }
   | { type: 'BOT_ACTION_PREVIEW'; selectedDieIds: string[]; actionLabel: string }
   | { type: 'BOT_TURN_FINISHED' }
