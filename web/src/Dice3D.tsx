@@ -112,6 +112,8 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const groupsRef = useRef<Map<string, DieGroup>>(new Map());
+  const modelDataRef = useRef<{ template: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; material: THREE.MeshStandardMaterial; pipGeometry: THREE.SphereGeometry; pipMaterial: THREE.MeshStandardMaterial } | null>(null);
+  const syncGroupsRef = useRef<(() => void) | null>(null);
   const diceRef = useRef(dice);
   const selectedRef = useRef(selectedIds);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -203,6 +205,29 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
     };
     layoutRef.current = updateLayout;
 
+    const syncGroups = () => {
+      const data = modelDataRef.current;
+      if (!data) return;
+      const activeIds = new Set(diceRef.current.map(die => die.id));
+      for (const die of diceRef.current) {
+        if (groupsRef.current.has(die.id)) continue;
+        const group = makeDieGroup(data.template, data.size, data.center, data.material, data.pipGeometry, data.pipMaterial);
+        const rotation = FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!;
+        group.rotation.set(...rotation);
+        scene.add(group);
+        const button = buttonRefs.current[diceRef.current.findIndex(item => item.id === die.id)];
+        groupsRef.current.set(die.id, { group, button: button ?? document.createElement('button') });
+      }
+      for (const [id, entry] of groupsRef.current) {
+        if (!activeIds.has(id)) {
+          scene.remove(entry.group);
+          groupsRef.current.delete(id);
+        }
+      }
+      updateLayout();
+    };
+    syncGroupsRef.current = syncGroups;
+
     const loader = new GLTFLoader();
     let disposed = false;
     loader.load(
@@ -211,20 +236,15 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
         if (disposed) return;
         const template = gltf.scene;
         const bounds = new THREE.Box3().setFromObject(template);
-        const size = bounds.getSize(new THREE.Vector3());
-        const center = bounds.getCenter(new THREE.Vector3());
-
-        for (const die of diceRef.current) {
-          if (groupsRef.current.has(die.id)) continue;
-          const group = makeDieGroup(template, size, center, diceMaterial, pipGeometry, pipMaterial);
-          const rotation = FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!;
-          group.rotation.set(...rotation);
-          scene.add(group);
-          const button = buttonRefs.current[diceRef.current.findIndex(item => item.id === die.id)];
-          if (button) groupsRef.current.set(die.id, { group, button });
-          else groupsRef.current.set(die.id, { group, button: document.createElement('button') });
-        }
-        updateLayout();
+        modelDataRef.current = {
+          template,
+          size: bounds.getSize(new THREE.Vector3()),
+          center: bounds.getCenter(new THREE.Vector3()),
+          material: diceMaterial,
+          pipGeometry,
+          pipMaterial,
+        };
+        syncGroups();
         setModelReady(true);
       },
       undefined,
@@ -253,6 +273,8 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       cameraRef.current = null;
       renderRef.current = null;
       layoutRef.current = null;
+      syncGroupsRef.current = null;
+      modelDataRef.current = null;
     };
   }, []);
 
@@ -261,17 +283,10 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
     const templateReady = groupsRef.current.size > 0;
     if (!scene || !templateReady) return;
 
+    syncGroupsRef.current?.();
     for (const die of dice) {
-      if (!groupsRef.current.has(die.id)) continue;
-      const entry = groupsRef.current.get(die.id)!;
-      entry.button = buttonRefs.current[dice.findIndex(item => item.id === die.id)] ?? entry.button;
-      entry.group.visible = true;
-    }
-    for (const [id, entry] of groupsRef.current) {
-      if (!dice.some(die => die.id === id)) {
-        scene.remove(entry.group);
-        groupsRef.current.delete(id);
-      }
+      const entry = groupsRef.current.get(die.id);
+      if (entry) entry.button = buttonRefs.current[dice.findIndex(item => item.id === die.id)] ?? entry.button;
     }
     layoutRef.current?.();
     renderRef.current?.();
