@@ -11,7 +11,7 @@ type Props = {
   onDieClick: (die: DieInstance) => void;
 };
 
-type DieGroup = { group: THREE.Group; faceHighlight: THREE.Mesh };
+type DieGroup = { group: THREE.Group; faceHighlight: THREE.Mesh; backGlow: THREE.Mesh };
 
 const FACE_ROTATIONS: Record<number, [number, number, number]> = {
   1: [0, 0, 0],
@@ -75,12 +75,29 @@ function makeDieGroup(
       side: THREE.DoubleSide,
     }),
   );
-  // The highlight is attached to the die's top face, so it follows every roll rotation.
+  // A subtle translucent wash sits directly on the flat top face.
   faceHighlight.rotation.x = -Math.PI / 2;
   faceHighlight.position.y = 0.429;
   faceHighlight.visible = false;
   faceHighlight.renderOrder = 1;
   group.add(faceHighlight);
+
+  // Soft backlight below the die: only its outer halo remains visible around the silhouette.
+  const backGlow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.78, 64),
+    new THREE.MeshBasicMaterial({
+      color: 0xe4bd75,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  backGlow.rotation.x = -Math.PI / 2;
+  backGlow.position.y = -0.505;
+  backGlow.visible = false;
+  backGlow.renderOrder = 0;
+  group.add(backGlow);
 
   const pips = new THREE.InstancedMesh(pipGeometry, pipMaterial, 21);
   const index = { value: 0 };
@@ -96,7 +113,7 @@ function makeDieGroup(
 
   // 44 world units gives the dice a noticeably larger footprint than the imported model.
   group.scale.setScalar(44);
-  return { group, faceHighlight };
+  return { group, faceHighlight, backGlow };
 }
 
 export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick }: Props) {
@@ -201,7 +218,11 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       }
       for (const die of diceRef.current) {
         const entry = groupsRef.current.get(die.id);
-        if (entry) entry.faceHighlight.visible = selectedIdsRef.current.has(die.id);
+        if (entry) {
+          const selected = selectedIdsRef.current.has(die.id);
+          entry.faceHighlight.visible = selected;
+          entry.backGlow.visible = selected;
+        }
       }
       for (const [id, entry] of groupsRef.current) {
         if (!activeIds.has(id)) {
