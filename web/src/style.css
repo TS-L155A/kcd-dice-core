@@ -252,3 +252,35 @@ button:focus-visible, input:focus-visible {
 .target-score-option:disabled { opacity: .8; }
 .lobby-setting-note { color: #9e896d; font-size: 10px; line-height: 1.4; }
 .lobby-start { grid-column: 1 / -1; margin: 2px 0 8px; }
+
+
+/* Tavern coin toss before the first turn */
+.coin-toss-scene { position:relative; min-height:194px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; perspective:900px; }
+.coin { position:relative; width:88px; height:88px; transform-style:preserve-3d; animation-duration:2.65s; animation-timing-function:cubic-bezier(.18,.72,.22,1); animation-fill-mode:both; filter:drop-shadow(0 12px 8px #080503bb); }
+.coin-face { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; border:4px ridge #e1bd72; border-radius:50%; color:#68451d; background:radial-gradient(circle at 34% 27%,#ffe9a9,#c38b3f 65%,#80501f); box-shadow:inset 0 0 0 2px #8a5a26,inset 0 0 0 5px #f0cf86; backface-visibility:hidden; }
+.coin-face span { font:40px Georgia,serif; line-height:1; text-shadow:0 1px #f7d993; }
+.coin-face small { font:700 8px Georgia,serif; letter-spacing:.18em; }
+.coin-face-heads { transform:translateZ(4px); }
+.coin-face-tails { transform:rotateY(180deg) translateZ(4px); }
+.coin-heads { animation-name:coin-flip-heads; }
+.coin-tails { animation-name:coin-flip-tails; }
+.coin-result { color:#c5a16b; font:600 10px Georgia,serif; letter-spacing:.12em; text-align:center; }
+.coin-winner-banner { position:relative; text-align:center; margin:0 auto 3px; padding:5px 8px; color:#d4b47b; font:600 10px Georgia,serif; letter-spacing:.04em; animation:coin-winner-reveal .35s ease 2.25s both; }
+.coin-winner-banner strong { display:block; margin-top:4px; color:#ffe0a0; font:700 17px Georgia,serif; }
+@keyframes coin-flip-heads {
+  0% { transform:translateY(32px) rotateX(0deg) rotateY(0deg) scale(.7); }
+  18% { transform:translateY(-36px) rotateX(360deg) rotateY(240deg) scale(1.08); }
+  42% { transform:translateY(-18px) rotateX(720deg) rotateY(540deg) scale(1.02); }
+  68% { transform:translateY(-8px) rotateX(1080deg) rotateY(780deg) scale(1); }
+  88% { transform:translateY(2px) rotateX(1440deg) rotateY(1080deg) scale(1); }
+  100% { transform:translateY(0) rotateX(1800deg) rotateY(1440deg) scale(1); }
+}
+@keyframes coin-flip-tails {
+  0% { transform:translateY(32px) rotateX(0deg) rotateY(0deg) scale(.7); }
+  18% { transform:translateY(-36px) rotateX(360deg) rotateY(240deg) scale(1.08); }
+  42% { transform:translateY(-18px) rotateX(720deg) rotateY(540deg) scale(1.02); }
+  68% { transform:translateY(-8px) rotateX(1080deg) rotateY(780deg) scale(1); }
+  88% { transform:translateY(2px) rotateX(1440deg) rotateY(1080deg) scale(1); }
+  100% { transform:translateY(0) rotateX(1800deg) rotateY(1620deg) scale(1); }
+}
+@keyframes coin-winner-reveal { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
