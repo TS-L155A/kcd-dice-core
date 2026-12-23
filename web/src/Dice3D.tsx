@@ -11,10 +11,7 @@ type Props = {
   onDieClick: (die: DieInstance) => void;
 };
 
-type DieGroup = {
-  group: THREE.Group;
-  button: HTMLButtonElement;
-};
+type DieGroup = { group: THREE.Group };
 
 const FACE_ROTATIONS: Record<number, [number, number, number]> = {
   1: [0, 0, 0],
@@ -32,8 +29,8 @@ function addFacePips(
   axisV: THREE.Vector3,
   value: number,
   halfSize: number,
-  sphereGeometry: THREE.SphereGeometry,
-  pipMaterial: THREE.MeshStandardMaterial,
+  instancedPips: THREE.InstancedMesh,
+  nextPipIndex: { value: number },
 ) {
   const corners: [number, number][] = [
     [-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22],
@@ -51,10 +48,12 @@ function addFacePips(
     const position = normal.clone().multiplyScalar(halfSize - 0.012)
       .addScaledVector(axisU, u)
       .addScaledVector(axisV, v);
-    const pip = new THREE.Mesh(sphereGeometry, pipMaterial);
-    pip.position.copy(position);
-    pip.castShadow = true;
-    parent.add(pip);
+    const matrix = new THREE.Matrix4().compose(
+      position,
+      new THREE.Quaternion(),
+      new THREE.Vector3(1, 1, 1),
+    );
+    instancedPips.setMatrixAt(nextPipIndex.value++, matrix);
   }
 }
 
@@ -86,12 +85,18 @@ function makeDieGroup(
   const halfY = size.y / maxDimension / 2;
   const halfZ = size.z / maxDimension / 2;
 
-  addFacePips(group, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), 1, halfY, pipGeometry, pipMaterial);
-  addFacePips(group, new THREE.Vector3(0, -1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), 6, halfY, pipGeometry, pipMaterial);
-  addFacePips(group, new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), 2, halfZ, pipGeometry, pipMaterial);
-  addFacePips(group, new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), 5, halfZ, pipGeometry, pipMaterial);
-  addFacePips(group, new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0), 3, halfX, pipGeometry, pipMaterial);
-  addFacePips(group, new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), 4, halfX, pipGeometry, pipMaterial);
+  const pips = new THREE.InstancedMesh(pipGeometry, pipMaterial, 21);
+  const nextPipIndex = { value: 0 };
+  addFacePips(pips, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), 1, halfY, nextPipIndex);
+  addFacePips(pips, new THREE.Vector3(0, -1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), 6, halfY, nextPipIndex);
+  addFacePips(pips, new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), 2, halfZ, nextPipIndex);
+  addFacePips(pips, new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), 5, halfZ, nextPipIndex);
+  addFacePips(pips, new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0), 3, halfX, nextPipIndex);
+  addFacePips(pips, new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), 4, halfX, nextPipIndex);
+  pips.count = nextPipIndex.value;
+  pips.instanceMatrix.needsUpdate = true;
+  pips.castShadow = true;
+  group.add(pips);
 
   const shadow = new THREE.Mesh(
     new THREE.CircleGeometry(0.62, 32),
@@ -199,7 +204,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
           (height / 2 - (rect.top + rect.height / 2 - trayRect.top)) / verticalCorrection + (selected ? 5 : 0),
           0,
         );
-        entry.button = button;
+  
       });
       render();
     };
@@ -216,7 +221,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
         group.rotation.set(...rotation);
         scene.add(group);
         const button = buttonRefs.current[diceRef.current.findIndex(item => item.id === die.id)];
-        groupsRef.current.set(die.id, { group, button: button ?? document.createElement('button') });
+        groupsRef.current.set(die.id, { group });
       }
       for (const [id, entry] of groupsRef.current) {
         if (!activeIds.has(id)) {
@@ -286,7 +291,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
     syncGroupsRef.current?.();
     for (const die of dice) {
       const entry = groupsRef.current.get(die.id);
-      if (entry) entry.button = buttonRefs.current[dice.findIndex(item => item.id === die.id)] ?? entry.button;
+      void entry;
     }
     layoutRef.current?.();
     renderRef.current?.();
@@ -296,7 +301,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
     if (rollKey === 0 || groupsRef.current.size === 0) return;
     if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
 
-    const entries = diceRef.current.map(die => {
+    const entries = diceRef.current.filter(die => die.status !== 'held').map(die => {
       const entry = groupsRef.current.get(die.id);
       if (!entry) return null;
       const target = FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!;
