@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { getValidSelectionOptions } from 'kcd-dice-core';
+import { getValidSelectionOptions, scoreSelection } from 'kcd-dice-core';
 import type { DieInstance, GameAction, GameState } from 'kcd-dice-core';
 import Dice3D from './Dice3D';
 import './Dice3D.css';
@@ -57,12 +57,11 @@ export default function App() {
   const activePlayer = game?.players[game.activePlayerIndex];
   const isMyTurn = !!game && activePlayer?.id === myId;
   const rolledDice = game?.turn.dice.filter(d => d.status === 'rolled') ?? [];
-  const selectedOption = useMemo(() => {
-    if (!selected.length) return null;
-    const selectedKey = [...selected].sort().join('|');
-    return getValidSelectionOptions(rolledDice).find(option => [...option.dieIds].sort().join('|') === selectedKey) ?? null;
+  const score = useMemo(() => {
+    const values = rolledDice.filter(d => selected.includes(d.id)).map(d => d.value!);
+    return scoreSelection(values);
   }, [rolledDice, selected]);
-  const selectedPoints = selectedOption?.breakdown.totalPoints ?? 0;
+  const selectedPoints = score?.totalPoints ?? 0;
   const canAutoSelect = game?.status === 'awaiting_decision' && isMyTurn && rolledDice.length > 0;
   const canSelect = game?.status === 'awaiting_decision' && isMyTurn;
 
@@ -286,8 +285,8 @@ export default function App() {
             {game.status === 'awaiting_decision' && <p className="table-hint">{isMyTurn ? 'Выбери очковые кости на столе' : 'Ожидаем выбор соперника'}</p>}
           </div>
           <div className="table-score"><span>ОЧКИ ЭТОГО ХОДА</span><strong>{(game.turn.turnScore + selectedPoints).toLocaleString('ru-RU')}</strong></div>
-          {selected.length > 0 && <div className={`selection-preview ${selectedOption ? '' : 'is-invalid'}`}>
-            {selectedOption ? `Выбранная комбинация: +${selectedPoints.toLocaleString('ru-RU')} очков` : 'Выбранные кости не образуют допустимую комбинацию'}
+          {selected.length > 0 && <div className={`selection-preview ${score ? '' : 'is-invalid'}`}>
+            {score ? `Выбранная комбинация: +${selectedPoints.toLocaleString('ru-RU')} очков` : 'Выбранные кости не образуют допустимую комбинацию'}
           </div>}
         </section>
 
@@ -299,7 +298,7 @@ export default function App() {
             </div>}
           {game.status === 'awaiting_decision' && <>
             <button className="auto-button" disabled={busy || !canAutoSelect} onClick={autoSelect}>Автовыбор комбинации</button>
-            <div className="selection-note">Выбрано костей: {selected.length} из {rolledDice.length}. {selectedOption ? `Выбор принесёт ${selectedPoints.toLocaleString('ru-RU')} очков.` : 'Выбери допустимую комбинацию.'} Минимум для записи: {game.config.minBankScore} очков.</div>
+            <div className="selection-note">Выбрано костей: {selected.length} из {rolledDice.length}. {score ? `Выбор принесёт ${selectedPoints.toLocaleString('ru-RU')} очков.` : 'Выбери допустимую комбинацию.'} Минимум для записи: {game.config.minBankScore} очков.</div>
           </>}
         </section>}
       </> : game?.status === 'finished' ? <section className="welcome-panel result-panel">
