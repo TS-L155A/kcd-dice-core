@@ -205,9 +205,10 @@ export class GameRoom {
       const result = this.state.storage.transactionSync(() => {
         const room = this.room();
         if (!room || room.status !== "active" || !room.game_state) return { error: "ROOM_UNAVAILABLE" as const };
-        if (room.coin_revealed) return { revealed: false as const, game: room.game_state };
+        const game = JSON.parse(room.game_state) as GameState;
+        if (room.coin_revealed) return { revealed: false as const, game };
         this.sql.exec("UPDATE room SET coin_revealed=1");
-        return { revealed: true as const, game: room.game_state };
+        return { revealed: true as const, game };
       });
       if ("error" in result) return json({ error: result.error }, 409);
       if (result.revealed) {
