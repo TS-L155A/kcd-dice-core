@@ -11,7 +11,7 @@ type Props = {
   onDieClick: (die: DieInstance) => void;
 };
 
-type DieGroup = { group: THREE.Group };
+type DieGroup = { group: THREE.Group; faceHighlight: THREE.Mesh };
 
 const FACE_ROTATIONS: Record<number, [number, number, number]> = {
   1: [0, 0, 0],
@@ -65,6 +65,23 @@ function makeDieGroup(
   body.receiveShadow = true;
   group.add(body);
 
+  const faceHighlight = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.78, 0.78),
+    new THREE.MeshBasicMaterial({
+      color: 0xd5b477,
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  // The highlight is attached to the die's top face, so it follows every roll rotation.
+  faceHighlight.rotation.x = -Math.PI / 2;
+  faceHighlight.position.y = 0.429;
+  faceHighlight.visible = false;
+  faceHighlight.renderOrder = 1;
+  group.add(faceHighlight);
+
   const pips = new THREE.InstancedMesh(pipGeometry, pipMaterial, 21);
   const index = { value: 0 };
   addPips(pips, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), 1, index);
@@ -79,7 +96,7 @@ function makeDieGroup(
 
   // 44 world units gives the dice a noticeably larger footprint than the imported model.
   group.scale.setScalar(44);
-  return group;
+  return { group, faceHighlight };
 }
 
 export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick }: Props) {
@@ -90,6 +107,8 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
   const syncGroupsRef = useRef<(() => void) | null>(null);
   const layoutRef = useRef<(() => void) | null>(null);
   const diceRef = useRef(dice);
+  const selectedIdsRef = useRef(new Set(selectedIds));
+  selectedIdsRef.current = new Set(selectedIds);
   const renderRef = useRef<(() => void) | null>(null);
   const animationRef = useRef<number | null>(null);
 
@@ -175,10 +194,14 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       const activeIds = new Set(diceRef.current.map(die => die.id));
       for (const die of diceRef.current) {
         if (groupsRef.current.has(die.id)) continue;
-        const group = makeDieGroup(cubeGeometry, pipGeometry, bodyMaterial, pipMaterial);
-        group.rotation.set(...(FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!));
-        scene.add(group);
-        groupsRef.current.set(die.id, { group });
+        const created = makeDieGroup(cubeGeometry, pipGeometry, bodyMaterial, pipMaterial);
+        created.group.rotation.set(...(FACE_ROTATIONS[die.value ?? 1] ?? FACE_ROTATIONS[1]!));
+        scene.add(created.group);
+        groupsRef.current.set(die.id, created);
+      }
+      for (const die of diceRef.current) {
+        const entry = groupsRef.current.get(die.id);
+        if (entry) entry.faceHighlight.visible = selectedIdsRef.current.has(die.id);
       }
       for (const [id, entry] of groupsRef.current) {
         if (!activeIds.has(id)) {
