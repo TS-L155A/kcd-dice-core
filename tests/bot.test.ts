@@ -11,6 +11,7 @@ import {
   type DieFace,
   type GameAction,
   type Rng,
+  type GameState,
 } from '../src/index.js';
 
 function dispatch(state: ReturnType<typeof createGame>, action: GameAction, rng?: Rng) {
@@ -78,6 +79,28 @@ describe('bots', () => {
     if (hardAction.type === 'KEEP_AND_ROLL') {
       expect(hardAction.selectedDieIds).toHaveLength(1);
     }
+  });
+
+  it('easy bot does not bank a target-reaching score when it would still lose the final round', () => {
+    let state = createGame({
+      players: [
+        { id: 'b1', name: 'Ptacek', kind: 'bot', botDifficulty: 'easy' },
+        { id: 'b2', name: 'Opponent', kind: 'human' },
+      ],
+      config: { targetScore: 1000 },
+      startingPlayerIndex: 0,
+    });
+    state = dispatch(state, { type: 'ROLL_DICE' }, createFixedFacesRng([1, 1, 1, 2, 3, 4])).state;
+    const finalRoundState: GameState = {
+      ...state,
+      players: state.players.map((player) => ({
+        ...player,
+        totalScore: player.id === 'b1' ? 300 : 1500,
+      })),
+      finalRound: { triggeredByPlayerId: 'b2', remainingPlayerIds: ['b1'] },
+    };
+
+    expect(chooseBotAction(finalRoundState, 'easy').type).toBe('KEEP_AND_ROLL');
   });
 
   it('hard bot adapts to weighted dice sets (pushes harder with lucky dice)', () => {
