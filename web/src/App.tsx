@@ -16,7 +16,8 @@ type Room = {
 
 type ServerMessage =
   | { type: 'ROOM_UPDATED'; room: Room }
-  | { type: 'GAME_UPDATED'; state: GameState; events: unknown[] };
+  | { type: 'GAME_UPDATED'; state: GameState; events: unknown[] }
+  | { type: 'BUST_WARNING'; message: string };
 
 function authHeaders(): HeadersInit {
   return { 'Content-Type': 'application/json', Authorization: `tma ${tg?.initData ?? ''}` };
@@ -49,7 +50,6 @@ function Die({ die, selected, rolling, onClick }: {
     aria-pressed={selected}
   >
     <span className="die-flat"><Face value={value} /></span>
-    {selected && <span className="die-check">✓</span>}
   </button>;
 }
 
@@ -63,6 +63,7 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [roomInput, setRoomInput] = useState('');
   const [notice, setNotice] = useState('');
+  const [scorePopup, setScorePopup] = useState<{ playerId: string; points: number; key: number } | null>(null);
 
   const me = useMemo(() => {
     try {
@@ -74,7 +75,12 @@ export default function App() {
   const activePlayer = game?.players[game.activePlayerIndex];
   const isMyTurn = !!game && activePlayer?.id === myId;
   const rolledDice = game?.turn.dice.filter(d => d.status === 'rolled') ?? [];
-  const selectedPoints = selected.length;
+  const selectedOption = useMemo(() => {
+    if (!selected.length) return null;
+    const selectedKey = [...selected].sort().join('|');
+    return getValidSelectionOptions(rolledDice).find(option => [...option.dieIds].sort().join('|') === selectedKey) ?? null;
+  }, [rolledDice, selected]);
+  const selectedPoints = selectedOption?.breakdown.totalPoints ?? 0;
   const canAutoSelect = game?.status === 'awaiting_decision' && isMyTurn && rolledDice.length > 0;
   const canSelect = game?.status === 'awaiting_decision' && isMyTurn;
 
@@ -119,7 +125,14 @@ export default function App() {
         socket.onmessage = event => {
           const message = JSON.parse(event.data) as ServerMessage;
           if (message.type === 'ROOM_UPDATED') acceptRoom(message.room);
+          if (message.type === 'BUST_WARNING') setNotice(message.message);
           if (message.type === 'GAME_UPDATED') {
+            for (const event of message.events) {
+              if (event && typeof event === 'object' && 'type' in event && event.type === 'points_banked' && 'playerId' in event && 'bankedPoints' in event) {
+                const banked = event as { playerId: string; bankedPoints: number };
+                setScorePopup({ playerId: banked.playerId, points: banked.bankedPoints, key: Date.now() });
+              }
+            }
             setGame(message.state);
             setRoom(current => current ? { ...current, status: message.state.status === 'finished' ? 'finished' : 'active', game_state: message.state } : current);
             setSelected([]);
@@ -253,6 +266,7 @@ export default function App() {
           return <div className={`player-card ${active ? 'active-player' : ''}`} key={player.id}>
             <div className="player-avatar">{index === 0 ? '♜' : '♞'}</div>
             <div className="player-meta"><span>{player.name}{player.id === myId ? ' · ВЫ' : ''}</span><strong>{state?.totalScore ?? 0}</strong></div>
+            {scorePopup?.playerId === player.id && <span className="score-pop" key={scorePopup.key}>+{scorePopup.points.toLocaleString('ru-RU')}</span>}
             {active && <span className="turn-tag">ХОД</span>}
           </div>;
         })}
@@ -279,7 +293,10 @@ export default function App() {
             {game.status === 'awaiting_roll' && <p className="table-hint">{isMyTurn ? 'Все кости готовы к броску' : 'Соперник принимает решение'}</p>}
             {game.status === 'awaiting_decision' && <p className="table-hint">{isMyTurn ? 'Выбери очковые кости на столе' : 'Ожидаем выбор соперника'}</p>}
           </div>
-          <div className="table-score"><span>ОЧКИ ЭТОГО ХОДА</span><strong>{game.turn.turnScore.toLocaleString('ru-RU')}</strong></div>
+          <div className="table-score"><span>ОЧКИ ЭТОГО ХОДА</span><strong>{(game.turn.turnScore + selectedPoints).toLocaleString('ru-RU')}</strong></div>
+          {selected.length > 0 && <div className={`selection-preview ${selectedOption ? '' : 'is-invalid'}`}>
+            {selectedOption ? `Выбранная комбинация: +${selectedPoints.toLocaleString('ru-RU')} очков` : 'Выбранные кости не образуют допустимую комбинацию'}
+          </div>}
         </section>
 
         {isMyTurn && <section className="action-panel">
@@ -290,7 +307,7 @@ export default function App() {
             </div>}
           {game.status === 'awaiting_decision' && <>
             <button className="auto-button" disabled={busy || !canAutoSelect} onClick={autoSelect}>Автовыбор комбинации</button>
-            <div className="selection-note">Выбрано костей: {selected.length} из {rolledDice.length}. Минимум для записи: {game.config.minBankScore} очков.</div>
+            <div className="selection-note">Выбрано костей: {selected.length} из {rolledDice.length}. {selectedOption ? `Выбор принесёт ${selectedPoints.toLocaleString('ru-RU')} очков.` : 'Выбери допустимую комбинацию.'} Минимум для записи: {game.config.minBankScore} очков.</div>
           </>}
         </section>}
       </> : game?.status === 'finished' ? <section className="welcome-panel result-panel">
