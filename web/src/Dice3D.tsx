@@ -153,18 +153,18 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       camera.bottom = -height / 2;
       camera.updateProjectionMatrix();
 
-      const tilt = Math.atan2(180, 500);
-      const verticalCorrection = Math.cos(tilt);
       const trayRect = tray.getBoundingClientRect();
       diceRef.current.forEach((die, index) => {
         const entry = groupsRef.current.get(die.id);
         const button = buttonRefs.current[index];
         if (!entry || !button) return;
         const rect = button.getBoundingClientRect();
+        // The camera looks down the Y axis, so the tabletop is the XZ plane.
+        // Map screen-up to negative Z; Y is reserved for height/depth.
         entry.group.position.set(
           rect.left + rect.width / 2 - trayRect.left - width / 2,
-          (height / 2 - (rect.top + rect.height / 2 - trayRect.top)) / verticalCorrection,
           0,
+          -(height / 2 - (rect.top + rect.height / 2 - trayRect.top)),
         );
       });
       render();
