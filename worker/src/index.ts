@@ -1,4 +1,4 @@
-import { createGame, dispatch, getActivePlayer, chooseBotAction, GameError, type GameAction, type GameState } from "../../src/index.ts";
+import { createGame, dispatch, getActivePlayer, chooseBotAction, GameError, type GameAction, type GameState, type DieFace } from "../../src/index.ts";
 
 interface Env {
   ROOMS: DurableObjectNamespace;
@@ -306,9 +306,10 @@ export class GameRoom {
           if (botBusted) {
             this.broadcast({ type: "BUST_WARNING", message: "Нет доступных комбинаций! Ход передаётся сопернику…" });
             const rolledEvent = result.events.find(event => event.type === "dice_rolled");
-            const rolledValues = rolledEvent?.type === "dice_rolled"
-              ? new Map(rolledEvent.rolledDice.map(die => [die.id, die.value]))
-              : new Map<string, number>();
+            const rolledValues = new Map<string, DieFace>();
+            if (rolledEvent?.type === "dice_rolled") {
+              for (const die of rolledEvent.rolledDice) rolledValues.set(die.id, die.value);
+            }
             const visualDice = beforeRoll.turn.dice.map(die => {
               const value = rolledValues.get(die.id);
               return value === undefined ? die : { ...die, value, status: "rolled" as const };
