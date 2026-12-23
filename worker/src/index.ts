@@ -84,9 +84,9 @@ export default {
         ? await stub(env, code).fetch("https://room.internal/ticket", { method: "POST", headers: headersToRoom })
         : json({ error: "INVALID_ROOM_CODE" }, 400);
     } else {
-      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events|bot))?$/);
+      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events|bot|preview))?$/);
       if (match) {
-        const target = match[2] === "join" ? "join" : match[2] === "actions" ? "actions" : match[2] === "events" ? "events" : match[2] === "bot" ? "bot" : "room";
+        const target = match[2] === "join" ? "join" : match[2] === "actions" ? "actions" : match[2] === "events" ? "events" : match[2] === "bot" ? "bot" : match[2] === "preview" ? "preview" : "room";
         response = await stub(env, match[1]!).fetch("https://room.internal/" + target, {
           method: request.method, headers: headersToRoom,
           body: request.method === "POST" ? await request.text() : undefined,
