@@ -94,16 +94,21 @@ export default function App() {
   useEffect(() => {
     if (!coinTossPending || !room?.code || !tg?.initData) return;
     const timer = window.setTimeout(() => {
+      const syncRoom = (nextRoom: Room) => {
+        setRoom(nextRoom);
+        setGame(nextRoom.game_state);
+        setSelected([]);
+      };
       void api<Room>(`/api/rooms/${room.code}/coin-done`, { method: 'POST' })
-        .then(acceptRoom)
+        .then(syncRoom)
         .catch(() => {
           window.setTimeout(() => {
-            void api<Room>(`/api/rooms/${room.code}/coin-done`, { method: 'POST' }).then(acceptRoom).catch(() => undefined);
+            void api<Room>(`/api/rooms/${room.code}/coin-done`, { method: 'POST' }).then(syncRoom).catch(() => undefined);
           }, 700);
         });
     }, 2800);
     return () => window.clearTimeout(timer);
-  }, [coinTossPending, room?.code, acceptRoom]);
+  }, [coinTossPending, room?.code]);
 
   useEffect(() => {
     if (!room?.code || !game || !isMyTurn || !canSelect || !tg?.initData) return;
@@ -404,7 +409,7 @@ export default function App() {
           </div>}
         </section>
 
-        {isMyTurn && <section className="action-panel">
+        {isMyTurn && !coinTossPending && <section className="action-panel">
           {game.status === 'awaiting_roll' ? <button className="primary-button wide" disabled={busy} onClick={() => void runAction({ type: 'ROLL_DICE' }, true)}><Dices size={20} /> Бросить кости</button> :
             <div className="action-grid">
               <button className="secondary-button" disabled={busy || selectedPoints === 0} onClick={() => void runAction({ type: 'KEEP_AND_ROLL', selectedDieIds: selected }, true)}><RotateCw size={17} /> Оставить и бросить</button>
