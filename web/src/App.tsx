@@ -76,6 +76,14 @@ export default function App() {
   const showingHumanPreview = !!humanPreview && humanPreview.playerId !== myId && !botThinking;
 
   useEffect(() => {
+    if (!humanPreview || humanPreview.actionLabel === 'Выбирает кости…' || humanPreview.actionLabel === 'Думает над ходом…') return;
+    const timer = window.setTimeout(() => {
+      setHumanPreview(current => current === humanPreview ? null : current);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [humanPreview]);
+
+  useEffect(() => {
     if (!room?.code || !game || !isMyTurn || !canSelect || !tg?.initData) return;
     void api('/api/rooms/' + encodeURIComponent(room.code) + '/preview', {
       method: 'POST',
@@ -147,10 +155,6 @@ export default function App() {
             window.setTimeout(() => setNotice(current => current === message.message ? '' : current), 2400);
           }
           if (message.type === 'GAME_UPDATED') {
-            setHumanPreview(current => current && current.playerId !== message.state.turn.playerId ? current : current);
-            if (humanPreview && humanPreview.playerId !== message.state.turn.playerId) {
-              window.setTimeout(() => setHumanPreview(current => current?.playerId === humanPreview.playerId ? null : current), 650);
-            }
             for (const event of message.events) {
               if (event && typeof event === 'object' && 'type' in event && event.type === 'points_banked' && 'playerId' in event && 'bankedPoints' in event) {
                 const banked = event as { playerId: string; bankedPoints: number };
