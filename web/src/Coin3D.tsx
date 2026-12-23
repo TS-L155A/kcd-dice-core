@@ -14,7 +14,6 @@ export default function Coin3D({ side }: Props) {
     if (!host) return;
 
     let disposed = false;
-    let frame = 0;
     let animationFrame = 0;
     let model: THREE.Group | null = null;
     const scene = new THREE.Scene();
