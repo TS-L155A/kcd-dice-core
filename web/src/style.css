@@ -186,12 +186,6 @@ button:focus-visible, input:focus-visible {
 .die-hit-target:disabled { opacity: 1; }
 .die-hit-target.is-held,
 .die-hit-target.is-held:disabled { opacity: .4; }
-.die-hit-target.is-selected {
-  transform: translateY(-5px);
-  border-color: #e7bd70;
-  background: #e7bd7010;
-  box-shadow: 0 0 0 2px #e7bd7033, 0 0 14px #e7b95a66;
-}
 .die-hit-target:focus-visible {
   outline: 2px solid var(--gold-light);
   outline-offset: 2px;
