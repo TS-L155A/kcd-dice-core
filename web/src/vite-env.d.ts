@@ -4,6 +4,7 @@ interface Window {
   Telegram?: {
     WebApp?: {
       initData: string;
+      initDataUnsafe?: { start_param?: string; user?: { id: number; first_name?: string } };
       ready(): void;
       expand(): void;
       disableVerticalSwipes?(): void;
