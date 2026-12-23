@@ -38,10 +38,24 @@ function Face({ value }: { value: number }) {
   </span>;
 }
 
+function cubeFaceValues(frontValue: number) {
+  const oppositePairs = [[1, 6], [2, 5], [3, 4]];
+  const frontPair = oppositePairs.find(pair => pair.includes(frontValue))!;
+  const sidePairs = oppositePairs.filter(pair => pair !== frontPair);
+  return {
+    front: frontValue,
+    back: 7 - frontValue,
+    top: sidePairs[0]![0],
+    bottom: sidePairs[0]![1],
+    right: sidePairs[1]![0],
+    left: sidePairs[1]![1],
+  };
+}
+
 function Die({ die, selected, rolling, onClick }: {
   die: DieInstance; selected: boolean; rolling: boolean; onClick: () => void;
 }) {
-  const value = die.value ?? 1;
+  const faces = cubeFaceValues(die.value ?? 1);
   return <button
     type="button"
     className={`die-shell ${selected ? 'is-selected' : ''} ${rolling ? 'is-rolling' : ''} ${die.status === 'held' ? 'is-held' : ''}`}
@@ -49,7 +63,13 @@ function Die({ die, selected, rolling, onClick }: {
     disabled={die.status !== 'rolled'}
     aria-pressed={selected}
   >
-    <span className="die-flat"><Face value={value} /></span>
+    <span className="die-cube" aria-label={`Кость: ${faces.front}`}>
+      {(Object.entries(faces) as [keyof typeof faces, number][]).map(([side, value]) =>
+        <span key={side} className={`die-cube-face face-${side}`} aria-hidden="true">
+          <Face value={value} />
+        </span>
+      )}
+    </span>
   </button>;
 }
 
