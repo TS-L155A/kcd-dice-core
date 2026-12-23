@@ -73,6 +73,20 @@ describe('engine', () => {
     ).toThrow(/targetScore/);
   });
 
+  it('rejects invalid custom dice definitions in createGame', () => {
+    const invalidDie = {
+      id: 'weighted-bad',
+      name: 'Invalid die',
+      probabilities: { 1: 2, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
+    };
+    expect(() => createGame({
+      players: [
+        { id: 'p1', name: 'Alice', kind: 'human', diceSet: Array(6).fill(invalidDie) as never },
+        { id: 'p2', name: 'Bob', kind: 'human' },
+      ],
+    })).toThrow(/probabilities must sum to 1/);
+  });
+
   it('uses RNG coin flip to pick starting player deterministically', () => {
     const seen = new Set<string>();
     for (let seed = 1; seed <= 30; seed += 1) {
