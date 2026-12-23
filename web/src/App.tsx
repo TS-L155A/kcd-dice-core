@@ -293,7 +293,7 @@ export default function App() {
         {isMyTurn && <section className="action-panel">
           {game.status === 'awaiting_roll' ? <button className="primary-button wide" disabled={busy} onClick={() => void runAction({ type: 'ROLL_DICE' }, true)}><Dices size={20} /> Бросить кости</button> :
             <div className="action-grid">
-              <button className="secondary-button" disabled={busy || selectedPoints === 0} onClick={() => void runAction({ type: 'KEEP_AND_ROLL', selectedDieIds: selected })}><RotateCw size={17} /> Оставить и бросить</button>
+              <button className="secondary-button" disabled={busy || selectedPoints === 0} onClick={() => void runAction({ type: 'KEEP_AND_ROLL', selectedDieIds: selected }, true)}><RotateCw size={17} /> Оставить и бросить</button>
               <button className="primary-button" disabled={busy || selectedPoints === 0} onClick={() => void runAction({ type: 'KEEP_AND_BANK', selectedDieIds: selected })}><ArrowDownToLine size={17} /> Забрать очки</button>
             </div>}
           {game.status === 'awaiting_decision' && <>
