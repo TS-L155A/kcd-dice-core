@@ -99,8 +99,12 @@ export default {
   },
 };
 
+const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
 export class GameRoom {
   private sql: SqlStorage;
+  private botTurnInProgress = false;
+  private actionInProgress = false;
   constructor(private state: DurableObjectState, _env: Env) {
     this.sql = state.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS room (code TEXT PRIMARY KEY, status TEXT NOT NULL, game_state TEXT, created_at TEXT NOT NULL)");
@@ -154,6 +158,7 @@ export class GameRoom {
         if (body.difficulty !== "easy" && body.difficulty !== "hard") return json({ error: "INVALID_BOT" }, 400);
         difficulty = body.difficulty;
       } catch { return json({ error: "INVALID_BOT" }, 400); }
+      if (this.actionInProgress || this.botTurnInProgress) return json({ error: "ACTION_IN_PROGRESS" }, 409);
       const result = this.state.storage.transactionSync(() => {
         const room = this.room();
         const count = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players").toArray()[0]?.n ?? 0);
@@ -173,11 +178,9 @@ export class GameRoom {
         return game as GameState;
       });
       if (result === "unavailable") return json({ error: "ROOM_UNAVAILABLE" }, 409);
-      const advanced = this.advanceBots(result);
-      this.sql.exec("UPDATE room SET status=?,game_state=?", advanced.state.status === "finished" ? "finished" : "active", JSON.stringify(advanced.state));
-      for (const event of advanced.events) this.addEvent(event);
       this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
-      this.broadcast({ type: "GAME_UPDATED", state: advanced.state, events: advanced.events });
+      this.broadcast({ type: "GAME_UPDATED", state: result, events: [] });
+      await this.advanceBots(result);
       return json(this.snapshot());
     }
     if (!this.isMember(id)) return json({ error: "ROOM_NOT_FOUND" }, 404);
@@ -212,42 +215,110 @@ export class GameRoom {
     if (!action || !["ROLL_DICE","KEEP_AND_ROLL","KEEP_AND_BANK","FORFEIT"].includes(action.type)) return json({ error: "INVALID_ACTION" }, 400);
     if ((action.type === "KEEP_AND_ROLL" || action.type === "KEEP_AND_BANK") &&
       (!Array.isArray(action.selectedDieIds) || action.selectedDieIds.length < 1 || action.selectedDieIds.length > 6 || action.selectedDieIds.some(v => typeof v !== "string"))) return json({ error: "INVALID_ACTION" }, 400);
+    if (this.actionInProgress || this.botTurnInProgress) return json({ error: "ACTION_IN_PROGRESS" }, 409);
+
+    this.actionInProgress = true;
     try {
-      const result = this.state.storage.transactionSync(() => {
+      const transition = this.state.storage.transactionSync(() => {
         const room = this.room();
         if (!room || room.status !== "active" || !room.game_state) throw new Error("ROOM_NOT_ACTIVE");
-        const transition = dispatch(JSON.parse(room.game_state) as GameState, action, pid(id));
-        const advanced = this.advanceBots(transition.state);
-        const events = [...transition.events, ...advanced.events];
-        this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(advanced.state), advanced.state.status === "finished" ? "finished" : "active");
-        for (const event of events) this.addEvent(event);
-        return { state: advanced.state, events };
+        const result = dispatch(JSON.parse(room.game_state) as GameState, action, pid(id));
+        this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active");
+        for (const event of result.events) this.addEvent(event);
+        return result;
       });
-      const wasBusted = result.events.some(event => event.type === "turn_busted");
-      if (wasBusted) {
+
+      if (transition.events.some(event => event.type === "turn_busted")) {
         this.broadcast({ type: "BUST_WARNING", message: "Нет доступных комбинаций! Ход передаётся сопернику…" });
       }
-      this.broadcast({ type: "GAME_UPDATED", ...result });
-      return json(result);
+      this.broadcast({
+        type: "GAME_UPDATED",
+        state: transition.state,
+        events: transition.events,
+        roll: action.type === "ROLL_DICE",
+      });
+
+      const advanced = await this.advanceBots(transition.state);
+      return json({ state: advanced.state, events: [...transition.events, ...advanced.events] });
     } catch (error) {
       if (error instanceof GameError) return json({ error: error.code, message: error.message }, 400);
       if (error instanceof Error && error.message === "ROOM_NOT_ACTIVE") return json({ error: error.message }, 409);
       throw error;
+    } finally {
+      this.actionInProgress = false;
     }
   }
-  private advanceBots(initial: GameState): { state: GameState; events: GameState["events"] } {
+
+  private async advanceBots(initial: GameState): Promise<{ state: GameState; events: GameState["events"] }> {
     let state = initial;
     const events: GameState["events"][number][] = [];
-    for (let step = 0; step < 100 && state.status !== "finished"; step += 1) {
-      const active = getActivePlayer(state);
-      if (active.kind !== "bot") break;
-      const action = chooseBotAction(state, active.botDifficulty);
-      const result = dispatch(state, action, active.id);
-      state = result.state;
-      events.push(...result.events);
+    if (this.botTurnInProgress) return { state, events };
+    this.botTurnInProgress = true;
+
+    try {
+      let announcedTurn: number | null = null;
+      let completedAction = false;
+
+      for (let step = 0; step < 100 && state.status !== "finished"; step += 1) {
+        const active = getActivePlayer(state);
+        if (active.kind !== "bot") break;
+
+        if (announcedTurn !== state.turn.turnNumber) {
+          announcedTurn = state.turn.turnNumber;
+          completedAction = false;
+          this.broadcast({ type: "BOT_TURN_STARTED" });
+          await delay(1000);
+        } else if (completedAction) {
+          await delay(500);
+        }
+
+        const action = chooseBotAction(state, active.botDifficulty);
+        if (action.type === "ROLL_DICE") {
+          this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds: [], actionLabel: "Бросает кости…" });
+          const result = dispatch(state, action, active.id);
+          state = result.state;
+          events.push(...result.events);
+          this.state.storage.transactionSync(() => {
+            const room = this.room();
+            if (room) this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(state), state.status === "finished" ? "finished" : "active");
+            for (const event of result.events) this.addEvent(event);
+          });
+          if (result.events.some(event => event.type === "turn_busted")) {
+            this.broadcast({ type: "BUST_WARNING", message: "Нет доступных комбинаций! Ход передаётся сопернику…" });
+          }
+          this.broadcast({ type: "GAME_UPDATED", state, events: result.events, roll: true });
+          await delay(1600);
+        } else {
+          const selectedDieIds = [...action.selectedDieIds];
+          const actionLabel = action.type === "KEEP_AND_BANK" ? "Забирает очки…" : "Оставляет кости и бросает…";
+          const shownIds: string[] = [];
+          for (const dieId of selectedDieIds) {
+            shownIds.push(dieId);
+            this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds: [...shownIds], actionLabel: "Выбирает кости…" });
+            await delay(500);
+          }
+          this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds, actionLabel });
+          await delay(500);
+
+          const result = dispatch(state, action, active.id);
+          state = result.state;
+          events.push(...result.events);
+          this.state.storage.transactionSync(() => {
+            const room = this.room();
+            if (room) this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(state), state.status === "finished" ? "finished" : "active");
+            for (const event of result.events) this.addEvent(event);
+          });
+          this.broadcast({ type: "GAME_UPDATED", state, events: result.events });
+        }
+        completedAction = true;
+      }
+
+      return { state, events };
+    } finally {
+      this.botTurnInProgress = false;
     }
-    return { state, events };
   }
+
   private connectWebSocket(request: Request): Response {
     const ticket = new URL(request.url).searchParams.get("ticket") ?? "";
     const row = this.sql.exec("SELECT telegram_id FROM ws_tickets WHERE ticket=? AND expires_at>=?", ticket, Date.now()).toArray()[0];
