@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { getValidSelectionOptions } from 'kcd-dice-core';
 import type { DieInstance, GameAction, GameState } from 'kcd-dice-core';
 import { ArrowDownToLine, ArrowLeft, Copy, Dices, LogIn, RotateCw, ShieldAlert, Swords, Users, Wifi, WifiOff } from 'lucide-react';
 
@@ -10,7 +11,7 @@ type Room = {
   code: string;
   status: 'waiting' | 'active' | 'finished';
   game_state: GameState | null;
-  players: { id: string; name: string }[];
+  players: { id: string; name: string; kind?: 'human' | 'bot' }[];
 };
 
 type ServerMessage =
@@ -47,11 +48,7 @@ function Die({ die, selected, rolling, onClick }: {
     disabled={die.status !== 'rolled'}
     aria-pressed={selected}
   >
-    <span className="die-cube">
-      <span className="die-face die-front"><Face value={value} /></span>
-      <span className="die-face die-top"><Face value={((value + 1) % 6) + 1} /></span>
-      <span className="die-face die-side"><Face value={((value + 3) % 6) + 1} /></span>
-    </span>
+    <span className="die-flat"><Face value={value} /></span>
     {selected && <span className="die-check">✓</span>}
   </button>;
 }
@@ -78,6 +75,7 @@ export default function App() {
   const isMyTurn = !!game && activePlayer?.id === myId;
   const rolledDice = game?.turn.dice.filter(d => d.status === 'rolled') ?? [];
   const selectedPoints = selected.length;
+  const canAutoSelect = game?.status === 'awaiting_decision' && isMyTurn && rolledDice.length > 0;
   const canSelect = game?.status === 'awaiting_decision' && isMyTurn;
 
   const acceptRoom = useCallback((next: Room) => {
@@ -87,16 +85,18 @@ export default function App() {
   }, []);
 
   const loadRoom = useCallback(async (code: string) => {
-    const next = await api<Room>(`/api/rooms/${encodeURIComponent(code)}`);
+    const next = await api<Room>(`/api/rooms/${encodeURIComponent(code)}/join`, { method: 'POST' });
     acceptRoom(next);
   }, [acceptRoom]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const startParam = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('tgWebAppStartParam')
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const startParam = tg?.initDataUnsafe?.start_param
+      || hashParams.get('tgWebAppStartParam')
       || params.get('startapp');
     const code = (startParam || '').toUpperCase();
-    if (code && /^[A-F0-9]{10}$/.test(code)) void loadRoom(code).catch(e => setError(e.message));
+    if (code && /^(?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10})$/.test(code)) void loadRoom(code).catch(e => setError(e.message));
   }, [loadRoom]);
 
   useEffect(() => {
@@ -149,7 +149,7 @@ export default function App() {
       const result = await api<{ state: GameState; events: unknown[] }>(`/api/rooms/${room.code}/actions`, {
         method: 'POST', body: JSON.stringify(action),
       });
-      if (animate) await new Promise(resolve => window.setTimeout(resolve, 850));
+      if (animate) await new Promise(resolve => window.setTimeout(resolve, 2000));
       setGame(result.state);
       setRoom(current => current ? { ...current, status: result.state.status === 'finished' ? 'finished' : 'active', game_state: result.state } : current);
       setSelected([]);
@@ -177,6 +177,27 @@ export default function App() {
       acceptRoom(joined);
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось войти в комнату'); }
     finally { setBusy(false); }
+  };
+
+  const addBot = async (difficulty: 'hard' | 'easy') => {
+    if (!room || busy) return;
+    setBusy(true); setError('');
+    try {
+      const updated = await api<Room>(`/api/rooms/${room.code}/bot`, {
+        method: 'POST', body: JSON.stringify({ difficulty }),
+      });
+      acceptRoom(updated);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось добавить соперника'); }
+    finally { setBusy(false); }
+  };
+
+  const autoSelect = () => {
+    if (!game || !canAutoSelect) return;
+    const options = getValidSelectionOptions(game.turn.dice);
+    const best = [...options].sort((a, b) =>
+      b.breakdown.totalPoints - a.breakdown.totalPoints || b.dieIds.length - a.dieIds.length
+    )[0];
+    if (best) setSelected([...best.dieIds]);
   };
 
   const inviteUrl = room && BOT ? `https://t.me/${BOT}?startapp=${room.code}` : '';
@@ -217,8 +238,8 @@ export default function App() {
       <button className="primary-button wide" onClick={createRoom} disabled={busy}><Users size={18} /> Создать комнату</button>
       <div className="join-divider"><span>ИЛИ ПРИСОЕДИНИТЬСЯ</span></div>
       <form className="join-form" onSubmit={e => { e.preventDefault(); if (roomInput.trim()) void joinRoom(roomInput.trim()); }}>
-        <input value={roomInput} onChange={e => setRoomInput(e.target.value.toUpperCase())} placeholder="КОД КОМНАТЫ" maxLength={10} />
-        <button className="secondary-button" disabled={busy || roomInput.trim().length !== 10}><LogIn size={16} /> Войти</button>
+        <input value={roomInput} onChange={e => setRoomInput(e.target.value.toUpperCase())} placeholder="4-СИМВОЛЬНЫЙ КОД" maxLength={4} />
+        <button className="secondary-button" disabled={busy || roomInput.trim().length !== 4}><LogIn size={16} /> Войти</button>
       </form>
     </section> : <>
       <section className="room-strip">
@@ -235,7 +256,16 @@ export default function App() {
             {active && <span className="turn-tag">ХОД</span>}
           </div>;
         })}
-        {room.status === 'waiting' && <div className="waiting-player"><span className="pulse-dot" /> Ждём второго игрока…</div>}
+        {room.status === 'waiting' && <>
+          <div className="waiting-player"><span className="pulse-dot" /> Ждём второго игрока…</div>
+          {room.players.some(player => player.id === myId) && <div className="bot-choices">
+            <span className="eyebrow">ИЛИ СЫГРАТЬ ПРОТИВ БОТА</span>
+            <div className="bot-choice-row">
+              <button className="secondary-button" disabled={busy} onClick={() => void addBot('hard')}>Генри · Сложный</button>
+              <button className="secondary-button" disabled={busy} onClick={() => void addBot('easy')}>Птачек · Лёгкий</button>
+            </div>
+          </div>}
+        </>}
       </section>
 
       {game && game.status !== 'finished' ? <>
@@ -258,7 +288,10 @@ export default function App() {
               <button className="secondary-button" disabled={busy || selectedPoints === 0} onClick={() => void runAction({ type: 'KEEP_AND_ROLL', selectedDieIds: selected })}><RotateCw size={17} /> Оставить и бросить</button>
               <button className="primary-button" disabled={busy || selectedPoints === 0} onClick={() => void runAction({ type: 'KEEP_AND_BANK', selectedDieIds: selected })}><ArrowDownToLine size={17} /> Забрать очки</button>
             </div>}
-          {game.status === 'awaiting_decision' && <div className="selection-note">Выбрано костей: {selected.length} из {rolledDice.length}. Минимум для записи: {game.config.minBankScore} очков.</div>}
+          {game.status === 'awaiting_decision' && <>
+            <button className="auto-button" disabled={busy || !canAutoSelect} onClick={autoSelect}>Автовыбор комбинации</button>
+            <div className="selection-note">Выбрано костей: {selected.length} из {rolledDice.length}. Минимум для записи: {game.config.minBankScore} очков.</div>
+          </>}
         </section>}
       </> : game?.status === 'finished' ? <section className="welcome-panel result-panel">
         <div className="ornament">✦　✦　✦</div><h2>{game.winnerId === myId ? 'Победа!' : game.isDraw ? 'Ничья!' : 'Партия окончена'}</h2>
