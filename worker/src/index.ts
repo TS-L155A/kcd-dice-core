@@ -69,8 +69,15 @@ export default {
     let response: Response;
     const headersToRoom = { "X-Player-Id": String(user.id), "X-Player-Name": displayName(user), "Content-Type": "application/json" };
     if (url.pathname === "/api/rooms" && request.method === "POST") {
-      const code = newCode();
-      response = await stub(env, code).fetch("https://room.internal/create?code=" + code, { method: "POST", headers: headersToRoom });
+      response = json({ error: "ROOM_CODE_GENERATION_FAILED" }, 503);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const code = newCode();
+        const candidate = await stub(env, code).fetch("https://room.internal/create?code=" + code, { method: "POST", headers: headersToRoom });
+        if (candidate.status !== 409) {
+          response = candidate;
+          break;
+        }
+      }
     } else if (url.pathname === "/api/ws-ticket" && request.method === "POST") {
       const code = url.searchParams.get("code") ?? "";
       response = /^(?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10})$/.test(code)
@@ -106,10 +113,13 @@ export class GameRoom {
     if (url.pathname === "/create" && request.method === "POST") {
       const code = url.searchParams.get("code") ?? "";
       if (!id || !/^(?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10})$/.test(code)) return json({ error: "INVALID_CREATE" }, 400);
-      this.state.storage.transactionSync(() => {
+      const created = this.state.storage.transactionSync(() => {
+        if (this.room()) return false;
         this.sql.exec("INSERT INTO room(code,status,created_at) VALUES(?, 'waiting', ?)", code, new Date().toISOString());
         this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
+        return true;
       });
+      if (!created) return json({ error: "ROOM_CODE_COLLISION" }, 409);
       return json(this.snapshot(), 201);
     }
     if (url.pathname === "/ws") return this.connectWebSocket(request);
@@ -216,7 +226,6 @@ export class GameRoom {
       const wasBusted = result.events.some(event => event.type === "turn_busted");
       if (wasBusted) {
         this.broadcast({ type: "BUST_WARNING", message: "Нет доступных комбинаций! Ход передаётся сопернику…" });
-        await new Promise(resolve => setTimeout(resolve, 2400));
       }
       this.broadcast({ type: "GAME_UPDATED", ...result });
       return json(result);
