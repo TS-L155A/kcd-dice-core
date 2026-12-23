@@ -213,6 +213,11 @@ export class GameRoom {
         for (const event of events) this.addEvent(event);
         return { state: advanced.state, events };
       });
+      const wasBusted = result.events.some(event => event.type === "turn_busted");
+      if (wasBusted) {
+        this.broadcast({ type: "BUST_WARNING", message: "Нет доступных комбинаций! Ход передаётся сопернику…" });
+        await new Promise(resolve => setTimeout(resolve, 2400));
+      }
       this.broadcast({ type: "GAME_UPDATED", ...result });
       return json(result);
     } catch (error) {
