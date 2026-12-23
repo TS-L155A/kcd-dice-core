@@ -96,7 +96,7 @@ export default function Coin3D({ side, onComplete }: Props) {
       const normalizedBounds = new THREE.Box3().setFromObject(coinBody);
       const normalizedSize = normalizedBounds.getSize(new THREE.Vector3());
       const diameter = Math.max(normalizedSize.x, normalizedSize.y, normalizedSize.z);
-      coinBody.scale.setScalar(1.78 / diameter);
+      coinBody.scale.setScalar(3.56 / diameter);
 
       coinPivot = new THREE.Group();
       coinPivot.add(coinBody);
@@ -111,7 +111,7 @@ export default function Coin3D({ side, onComplete }: Props) {
         // Fast initial spin, then a long, controlled deceleration into the chosen face.
         const eased = 1 - Math.pow(1 - progress, 3.4);
         const targetSide = sideRef.current === 'heads' ? 0 : Math.PI;
-        coinPivot.rotation.set(0, fullTurns * Math.PI * 2 * eased + targetSide * eased, 0);
+        coinPivot.rotation.set(fullTurns * Math.PI * 2 * eased + targetSide * eased, 0, 0);
         coinPivot.rotation.z = Math.sin(progress * Math.PI * 2) * 0.045 * (1 - progress);
         coinPivot.position.y = Math.sin(progress * Math.PI) * 0.34;
         renderer.render(scene, camera);
@@ -119,7 +119,7 @@ export default function Coin3D({ side, onComplete }: Props) {
         if (progress < 1) {
           animationFrame = requestAnimationFrame(animate);
         } else {
-          coinPivot.rotation.set(0, targetSide, 0);
+          coinPivot.rotation.set(targetSide, 0, 0);
           coinPivot.position.set(0, 0, 0);
           renderer.render(scene, camera);
           completeRef.current();
