@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getValidSelectionOptions } from 'kcd-dice-core';
 import type { DieInstance, GameAction, GameState } from 'kcd-dice-core';
+import Dice3D from './Dice3D';
 import { ArrowDownToLine, ArrowLeft, Copy, Dices, LogIn, RotateCw, ShieldAlert, Swords, Users, Wifi, WifiOff } from 'lucide-react';
 
 const API = (import.meta.env.VITE_API_URL || window.location.origin).replace(/\/$/, '');
@@ -32,52 +33,12 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-function Face({ value }: { value: number }) {
-  return <span className={`pip-face face-${value}`} aria-label={`Кость: ${value}`}>
-    {Array.from({ length: value }, (_, i) => <i key={i} />)}
-  </span>;
-}
-
-function cubeFaceValues(frontValue: number) {
-  const oppositePairs = [[1, 6], [2, 5], [3, 4]];
-  const frontPair = oppositePairs.find(pair => pair.includes(frontValue))!;
-  const sidePairs = oppositePairs.filter(pair => pair !== frontPair);
-  return {
-    front: frontValue,
-    back: 7 - frontValue,
-    top: sidePairs[0]![0],
-    bottom: sidePairs[0]![1],
-    right: sidePairs[1]![0],
-    left: sidePairs[1]![1],
-  };
-}
-
-function Die({ die, selected, rolling, onClick }: {
-  die: DieInstance; selected: boolean; rolling: boolean; onClick: () => void;
-}) {
-  const faces = cubeFaceValues(die.value ?? 1);
-  return <button
-    type="button"
-    className={`die-shell ${selected ? 'is-selected' : ''} ${rolling ? 'is-rolling' : ''} ${die.status === 'held' ? 'is-held' : ''}`}
-    onClick={onClick}
-    disabled={die.status !== 'rolled'}
-    aria-pressed={selected}
-  >
-    <span className="die-cube" aria-label={`Кость: ${faces.front}`}>
-      {(Object.entries(faces) as [keyof typeof faces, number][]).map(([side, value]) =>
-        <span key={side} className={`die-cube-face face-${side}`} aria-hidden="true">
-          <Face value={value} />
-        </span>
-      )}
-    </span>
-  </button>;
-}
-
 export default function App() {
   const [room, setRoom] = useState<Room | null>(null);
   const [game, setGame] = useState<GameState | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [rolling, setRolling] = useState(false);
+  const [rollKey, setRollKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
@@ -185,10 +146,13 @@ export default function App() {
       const result = await api<{ state: GameState; events: unknown[] }>(`/api/rooms/${room.code}/actions`, {
         method: 'POST', body: JSON.stringify(action),
       });
-      if (animate) await new Promise(resolve => window.setTimeout(resolve, 2000));
       setGame(result.state);
       setRoom(current => current ? { ...current, status: result.state.status === 'finished' ? 'finished' : 'active', game_state: result.state } : current);
       setSelected([]);
+      if (animate) {
+        setRollKey(current => current + 1);
+        await new Promise(resolve => window.setTimeout(resolve, 1650));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось выполнить действие');
     } finally {
@@ -310,9 +274,13 @@ export default function App() {
           <div className="table-caption"><span>THE OLD BOAR TAVERN</span><span>ХОД {game.turn.turnNumber}</span></div>
           <div className="table-inlay">
             <div className="table-message">{isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
-            <div className={`dice-tray ${rolling ? 'tray-rolling' : ''}`}>
-              {game.turn.dice.map(die => <Die key={die.id} die={die} selected={selected.includes(die.id)} rolling={rolling && die.status !== 'held'} onClick={() => toggleDie(die)} />)}
-            </div>
+            <Dice3D
+              dice={game.turn.dice}
+              selectedIds={selected}
+              rolling={rolling}
+              rollKey={rollKey}
+              onDieClick={toggleDie}
+            />
             {game.status === 'awaiting_roll' && <p className="table-hint">{isMyTurn ? 'Все кости готовы к броску' : 'Соперник принимает решение'}</p>}
             {game.status === 'awaiting_decision' && <p className="table-hint">{isMyTurn ? 'Выбери очковые кости на столе' : 'Ожидаем выбор соперника'}</p>}
           </div>
