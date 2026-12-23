@@ -279,6 +279,7 @@ export class GameRoom {
         if (action.type === "FORFEIT") {
           this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds: [], actionLabel: "Соперник пропускает ход…" });
           await delay(AI_ACTION_DELAY_MS);
+          const beforeRoll = state;
           const result = dispatch(state, action, active.id);
           state = result.state;
           events.push(...result.events);
@@ -304,12 +305,28 @@ export class GameRoom {
           const botBusted = result.events.some(event => event.type === "turn_busted");
           if (botBusted) {
             this.broadcast({ type: "BUST_WARNING", message: "Нет доступных комбинаций! Ход передаётся сопернику…" });
+            const rolledEvent = result.events.find(event => event.type === "dice_rolled");
+            const rolledValues = rolledEvent?.type === "dice_rolled"
+              ? new Map(rolledEvent.rolledDice.map(die => [die.id, die.value]))
+              : new Map<string, number>();
+            const visualDice = state.turn.dice.map(die => {
+              const value = rolledValues.get(die.id);
+              return value === undefined ? die : { ...die, value, status: "rolled" as const };
+            });
+            const visualState: GameState = {
+              ...beforeRoll,
+              status: "awaiting_decision",
+              turn: { ...beforeRoll.turn, rollNumber: state.turn.rollNumber + 1, dice: visualDice },
+            };
+            this.broadcast({ type: "GAME_UPDATED", state: visualState, events: result.events, roll: true, botPassPending: true });
+          } else {
+            this.broadcast({ type: "GAME_UPDATED", state, events: result.events, roll: true });
           }
-          this.broadcast({ type: "GAME_UPDATED", state, events: result.events, roll: true, botPassPending: botBusted });
           await delay(AI_ROLL_ANIMATION_MS);
           if (botBusted) {
             this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds: [], actionLabel: "Соперник пропускает ход…" });
             await delay(AI_ACTION_DELAY_MS);
+            this.broadcast({ type: "GAME_UPDATED", state, events: [] });
             this.broadcast({ type: "BOT_TURN_FINISHED" });
           }
         } else {
