@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DieInstance } from 'kcd-dice-core';
 
 type Props = {
-  dice: DieInstance[];
+  dice: readonly DieInstance[];
   selectedIds: string[];
   rolling: boolean;
   rollKey: number;
