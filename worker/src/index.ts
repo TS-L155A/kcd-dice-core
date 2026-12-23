@@ -254,13 +254,18 @@ export class GameRoom {
       if (currentRoom?.game_state) {
         const currentState = JSON.parse(currentRoom.game_state) as GameState;
         const currentPlayer = getActivePlayer(currentState);
-        if (currentPlayer.id === pid(id) && currentPlayer.kind === "human" &&
-          (action.type === "KEEP_AND_ROLL" || action.type === "KEEP_AND_BANK")) {
+        if (currentPlayer.id === pid(id) && currentPlayer.kind === "human") {
+          const selectedDieIds = action.type === "KEEP_AND_ROLL" || action.type === "KEEP_AND_BANK"
+            ? [...action.selectedDieIds] : [];
+          const actionLabel = action.type === "ROLL_DICE" ? "Бросает кости…"
+            : action.type === "KEEP_AND_BANK" ? "Забирает очки…"
+            : action.type === "KEEP_AND_ROLL" ? "Оставляет кости и бросает…"
+            : "Пропускает ход…";
           this.broadcastExcept(id, {
             type: "HUMAN_ACTION_PREVIEW",
             playerId: pid(id),
-            selectedDieIds: [...action.selectedDieIds],
-            actionLabel: action.type === "KEEP_AND_BANK" ? "Забирает очки…" : "Оставляет кости и бросает…",
+            selectedDieIds,
+            actionLabel,
           });
         }
       }
