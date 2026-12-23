@@ -3,7 +3,7 @@ import { getValidSelectionOptions, scoreSelection } from 'kcd-dice-core';
 import type { DieInstance, GameAction, GameState } from 'kcd-dice-core';
 import Dice3D from './Dice3D';
 import './Dice3D.css';
-import { ArrowDownToLine, ArrowLeft, Copy, Dices, LogIn, RotateCw, ShieldAlert, Swords, Users, Wifi, WifiOff } from 'lucide-react';
+import { ArrowDownToLine, BookOpen, Copy, Dices, LogIn, RotateCw, ShieldAlert, Swords, Users, Wifi, WifiOff, X } from 'lucide-react';
 
 const API = (import.meta.env.VITE_API_URL || window.location.origin).replace(/\/$/, '');
 const BOT = (import.meta.env.VITE_BOT_USERNAME || 'kcd2_farkle_bot').replace(/^@/, '');
@@ -54,6 +54,7 @@ export default function App() {
   const [roomInput, setRoomInput] = useState('');
   const [notice, setNotice] = useState('');
   const [scorePopup, setScorePopup] = useState<{ playerId: string; points: number; key: number } | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   const me = useMemo(() => {
     try {
@@ -295,7 +296,10 @@ export default function App() {
     </section> : <>
       <section className="room-strip">
         <div><span className="eyebrow">ROOM</span><strong>{room.code}</strong></div>
-        <button className="icon-button" onClick={copyInvite}><Copy size={16} /> Пригласить</button>
+        <div className="room-tools">
+          <button className="icon-button rules-trigger" onClick={() => setRulesOpen(true)}><BookOpen size={16} /> Комбинации</button>
+          <button className="icon-button" onClick={copyInvite}><Copy size={16} /> Пригласить</button>
+        </div>
       </section>
       <section className="scoreboard">
         {room.players.map((player, index) => {
@@ -362,6 +366,61 @@ export default function App() {
       <div className="bottom-note"><Swords size={14} /> {game?.finalRound ? 'ФИНАЛЬНЫЙ РАУНД' : 'ИГРА ДО 2 000 ОЧКОВ'} <span>·</span> {room.players.length}/2 ИГРОКА</div>
     </>}
 
+    {rulesOpen && <div className="rules-backdrop" role="presentation" onClick={() => setRulesOpen(false)}>
+      <section className="rules-modal" role="dialog" aria-modal="true" aria-labelledby="rules-title" onClick={event => event.stopPropagation()}>
+        <header className="rules-header">
+          <div><span className="eyebrow">TAVERN DICE · ПАМЯТКА</span><h2 id="rules-title">Комбинации и очки</h2></div>
+          <button className="rules-close" aria-label="Закрыть" onClick={() => setRulesOpen(false)}><X size={20} /></button>
+        </header>
+
+        <div className="rules-content">
+          <section className="rules-section">
+            <h3>Одиночные кости</h3>
+            <div className="rules-score-row"><span className="rules-die">1</span><span>Одна единица</span><strong>100</strong></div>
+            <div className="rules-score-row"><span className="rules-die">5</span><span>Одна пятёрка</span><strong>50</strong></div>
+            <p className="rules-muted">Одиночные 2, 3, 4 и 6 очков не дают.</p>
+          </section>
+
+          <section className="rules-section">
+            <h3>Три и более одинаковых</h3>
+            <div className="rules-table-wrap">
+              <table className="rules-table">
+                <thead><tr><th>Кости</th><th>3 шт.</th><th>4 шт.</th><th>5 шт.</th><th>6 шт.</th></tr></thead>
+                <tbody>
+                  <tr><th>1 ×</th><td>1 000</td><td>2 000</td><td>4 000</td><td>8 000</td></tr>
+                  <tr><th>2 ×</th><td>200</td><td>400</td><td>800</td><td>1 600</td></tr>
+                  <tr><th>3 ×</th><td>300</td><td>600</td><td>1 200</td><td>2 400</td></tr>
+                  <tr><th>4 ×</th><td>400</td><td>800</td><td>1 600</td><td>3 200</td></tr>
+                  <tr><th>5 ×</th><td>500</td><td>1 000</td><td>2 000</td><td>4 000</td></tr>
+                  <tr><th>6 ×</th><td>600</td><td>1 200</td><td>2 400</td><td>4 800</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="rules-muted">Каждая дополнительная одинаковая кость удваивает стоимость тройки.</p>
+          </section>
+
+          <section className="rules-section">
+            <h3>Последовательности</h3>
+            <div className="rules-straight"><div className="rules-dice">{[1,2,3,4,5].map(n => <span key={n}>{n}</span>)}</div><strong>500</strong></div>
+            <div className="rules-straight"><div className="rules-dice">{[2,3,4,5,6].map(n => <span key={n}>{n}</span>)}</div><strong>750</strong></div>
+            <div className="rules-straight"><div className="rules-dice">{[1,2,3,4,5,6].map(n => <span key={n}>{n}</span>)}</div><strong>1 500</strong></div>
+          </section>
+
+          <section className="rules-section">
+            <h3>Полезно помнить</h3>
+            <ul className="rules-list">
+              <li>Можно складывать несколько комбинаций в одном броске.</li>
+              <li>Можно отложить часть очковых костей, а остальные перебросить.</li>
+              <li>Если выпал бросок без очковых комбинаций — очки текущего хода сгорают.</li>
+              <li>Если отложены все 6 костей, можно снова бросить все шесть («горячие кости»).</li>
+              <li>Минимум для записи очков за ход: <strong>{game?.config.minBankScore ?? 150}</strong>.</li>
+            </ul>
+            <p className="rules-muted rules-footnote">Три пары, две тройки и фулл-хаус отдельными комбинациями не считаются. Комбинировать кости из разных бросков нельзя.</p>
+          </section>
+        </div>
+        <button className="primary-button wide rules-done" onClick={() => setRulesOpen(false)}>Понятно</button>
+      </section>
+    </div>}
     {error && <div className="toast error-toast" role="alert">{error}</div>}
     {notice && <button className="toast notice-toast" onClick={() => setNotice('')}>{notice}</button>}
     <footer>FORTUNE FAVOURS THE BOLD</footer>
