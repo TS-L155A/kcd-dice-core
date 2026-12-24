@@ -207,6 +207,7 @@ export default function Dice3D({ dice, selectedIds, rolling, rollKey, onDieClick
       for (const die of diceRef.current) {
         const entry = groupsRef.current.get(die.id);
         if (entry) {
+          entry.group.visible = die.value !== null;
           const selected = selectedIdsRef.current.has(die.id);
           entry.backGlow.visible = selected;
           if (animationRef.current === null && rollKeyRef.current === animatedRollKeyRef.current) {

@@ -326,23 +326,62 @@ export class GameRoom {
         }
       }
 
+      let beforeRoll: GameState | null = null;
+      let rolled = action.type === "ROLL_DICE" || action.type === "KEEP_AND_ROLL";
       const transition = this.state.storage.transactionSync(() => {
         const room = this.room();
         if (!room || room.status !== "active" || !room.game_state) throw new Error("ROOM_NOT_ACTIVE");
-        const result = dispatch(JSON.parse(room.game_state) as GameState, action, pid(id));
+        const currentState = JSON.parse(room.game_state) as GameState;
+        let result;
+        if (action.type === "KEEP_AND_ROLL") {
+          const kept = dispatch(currentState, action, pid(id));
+          beforeRoll = kept.state;
+          const rollResult = dispatch(kept.state, { type: "ROLL_DICE" }, pid(id));
+          result = { state: rollResult.state, events: [...kept.events, ...rollResult.events] };
+        } else {
+          if (action.type === "ROLL_DICE") beforeRoll = currentState;
+          result = dispatch(currentState, action, pid(id));
+        }
         this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active");
         for (const event of result.events) this.addEvent(event);
         return result;
       });
 
-      if (transition.events.some(event => event.type === "turn_busted")) {
+      const busted = transition.events.some(event => event.type === "turn_busted");
+      if (busted) {
         this.broadcast({ type: "BUST_WARNING", message: "Нет доступных комбинаций! Ход передаётся сопернику…" });
+        const rolledEvent = transition.events.find(event => event.type === "dice_rolled");
+        const rolledValues = new Map<string, DieFace>();
+        if (rolledEvent?.type === "dice_rolled") {
+          for (const die of rolledEvent.rolledDice) rolledValues.set(die.id, die.value);
+        }
+        const visualBase = beforeRoll;
+        if (visualBase) {
+          const visualDice = visualBase.turn.dice.map(die => {
+            const value = rolledValues.get(die.id);
+            return value === undefined ? die : { ...die, value, status: "rolled" as const };
+          });
+          const visualState: GameState = {
+            ...visualBase,
+            status: "awaiting_decision",
+            turn: { ...visualBase.turn, rollNumber: visualBase.turn.rollNumber + 1, dice: visualDice },
+          };
+          this.broadcast({
+            type: "GAME_UPDATED",
+            state: visualState,
+            events: transition.events,
+            roll: rolled,
+            botPassPending: true,
+          });
+          await delay(3000);
+        }
       }
+
       this.broadcast({
         type: "GAME_UPDATED",
         state: transition.state,
-        events: transition.events,
-        roll: action.type === "ROLL_DICE",
+        events: busted ? [] : transition.events,
+        roll: rolled && !busted,
       });
 
       const advanced = await this.advanceBots(transition.state);

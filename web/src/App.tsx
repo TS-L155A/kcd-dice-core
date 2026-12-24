@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { getValidSelectionOptions, scoreSelection } from 'kcd-dice-core';
+import { getRequiredMinBankScore, getValidSelectionOptions, scoreSelection } from 'kcd-dice-core';
 import type { DieInstance, GameAction, GameState } from 'kcd-dice-core';
 import Dice3D from './Dice3D';
 import Coin3D from './Coin3D';
@@ -78,8 +78,10 @@ export default function App() {
     return scoreSelection(values);
   }, [rolledDice, selected]);
   const selectedPoints = score?.totalPoints ?? 0;
-  const canAutoSelect = game?.status === 'awaiting_decision' && isMyTurn && rolledDice.length > 0;
-  const canSelect = game?.status === 'awaiting_decision' && isMyTurn;
+  const canSelect = game?.status === 'awaiting_decision' && isMyTurn && !botThinking;
+  const canAutoSelect = canSelect && rolledDice.length > 0;
+  const requiredBankScore = game && activePlayer ? getRequiredMinBankScore(game.config, activePlayer) : 0;
+  const canBankSelected = selectedPoints > 0 && !!game && game.turn.turnScore + selectedPoints >= requiredBankScore;
 
   const showingHumanPreview = !!humanPreview && humanPreview.playerId !== myId && !botThinking;
   const coinTossPending = !!game && !!room && room.status === 'active' && !room.coin_revealed && !!room.first_player_id;
@@ -127,6 +129,7 @@ export default function App() {
   }, [selected, room?.code, game?.turn.turnNumber, game?.status, isMyTurn, canSelect]);
 
   const acceptRoom = useCallback((next: Room) => {
+    window.localStorage.setItem('kcd-dice-room', next.code);
     setRoom(next);
     setGame(next.game_state);
     setSelected([]);
@@ -143,7 +146,8 @@ export default function App() {
     const startParam = tg?.initDataUnsafe?.start_param
       || hashParams.get('tgWebAppStartParam')
       || params.get('startapp');
-    const code = (startParam || '').toUpperCase();
+    const savedCode = window.localStorage.getItem('kcd-dice-room') || '';
+    const code = (startParam || savedCode).toUpperCase();
     if (code && /^(?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10})$/.test(code)) void loadRoom(code).catch(e => setError(e.message));
   }, [loadRoom]);
 
@@ -417,8 +421,8 @@ export default function App() {
         {isMyTurn && !coinTossPending && <section className="action-panel">
           {game.status === 'awaiting_roll' ? <button className="primary-button wide" disabled={busy} onClick={() => void runAction({ type: 'ROLL_DICE' }, true)}><Dices size={20} /> Бросить кости</button> :
             <div className="action-grid">
-              <button className="secondary-button" disabled={busy || selectedPoints === 0} onClick={() => void runAction({ type: 'KEEP_AND_ROLL', selectedDieIds: selected }, true)}><RotateCw size={17} /> Оставить и бросить</button>
-              <button className="primary-button" disabled={busy || selectedPoints === 0} onClick={() => void runAction({ type: 'KEEP_AND_BANK', selectedDieIds: selected })}><ArrowDownToLine size={17} /> Забрать очки</button>
+              <button className="secondary-button" disabled={busy || selectedPoints === 0 || botThinking} onClick={() => void runAction({ type: 'KEEP_AND_ROLL', selectedDieIds: selected }, true)}><RotateCw size={17} /> Оставить и бросить</button>
+              <button className="primary-button" disabled={busy || !canBankSelected || botThinking} onClick={() => void runAction({ type: 'KEEP_AND_BANK', selectedDieIds: selected })}><ArrowDownToLine size={17} /> Забрать очки</button>
             </div>}
           {game.status === 'awaiting_decision' && <>
             <button className="auto-button" disabled={busy || !canAutoSelect} onClick={autoSelect}>Автовыбор комбинации</button>
