@@ -197,7 +197,9 @@ export class GameRoom {
       if (result === "unavailable") return json({ error: "ROOM_UNAVAILABLE" }, 409);
       if (result === "forbidden") return json({ error: "HOST_ONLY" }, 403);
       this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
+      this.broadcast({ type: "FIRST_PLAYER_SELECTED", playerId: result.turn.playerId, playerName: result.players.find(p => p.id === result.turn.playerId)?.name ?? "Игрок" });
       this.broadcast({ type: "GAME_UPDATED", state: result, events: [] });
+      await this.state.storage.setAlarm(Date.now() + 7000);
       return json(this.snapshot());
     }
     if (url.pathname === "/coin-done" && request.method === "POST") {
@@ -212,6 +214,7 @@ export class GameRoom {
       });
       if ("error" in result) return json({ error: result.error }, 409);
       if (result.revealed) {
+        await this.state.storage.deleteAlarm();
         this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
         await this.advanceBots(result.game);
       }
@@ -535,6 +538,20 @@ export class GameRoom {
     } finally {
       this.botTurnInProgress = false;
     }
+  }
+
+  async alarm(): Promise<void> {
+    const room = this.room();
+    if (!room || room.status !== "active" || room.coin_revealed || !room.game_state) return;
+    const game = JSON.parse(room.game_state) as GameState;
+    this.sql.exec("UPDATE room SET coin_revealed=1");
+    this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
+    this.broadcast({
+      type: "FIRST_PLAYER_SELECTED",
+      playerId: game.turn.playerId,
+      playerName: game.players.find(player => player.id === game.turn.playerId)?.name ?? "Игрок",
+    });
+    await this.advanceBots(game);
   }
 
   private connectWebSocket(request: Request): Response {
