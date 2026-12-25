@@ -162,7 +162,7 @@ export class GameRoom {
       } catch { return json({ error: "INVALID_TARGET_SCORE" }, 400); }
       const result = this.state.storage.transactionSync(() => {
         const room = this.room();
-        const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
+        const host = this.sql.exec("SELECT telegram_id FROM players WHERE telegram_id NOT LIKE 'bot:%' ORDER BY rowid LIMIT 1").toArray()[0];
         if (!room || room.status !== "waiting") return "unavailable" as const;
         if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
         this.sql.exec("UPDATE room SET target_score=?", targetScore);
@@ -177,7 +177,7 @@ export class GameRoom {
       if (!this.isMember(id)) return json({ error: "ROOM_NOT_FOUND" }, 404);
       const result = this.state.storage.transactionSync(() => {
         const room = this.room();
-        const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
+        const host = this.sql.exec("SELECT telegram_id FROM players WHERE telegram_id NOT LIKE 'bot:%' ORDER BY rowid LIMIT 1").toArray()[0];
         const players = this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY rowid").toArray();
         if (!room || room.status !== "waiting" || players.length < 2 || players.length > 8) return "unavailable" as const;
         if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
@@ -229,7 +229,7 @@ export class GameRoom {
       const result = this.state.storage.transactionSync(() => {
         const room = this.room();
         const count = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players").toArray()[0]?.n ?? 0);
-        const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
+        const host = this.sql.exec("SELECT telegram_id FROM players WHERE telegram_id NOT LIKE 'bot:%' ORDER BY rowid LIMIT 1").toArray()[0];
         if (!room || room.status !== "waiting" || count >= 8) return "unavailable" as const;
         if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
         const botId = `bot:${difficulty}:${crypto.randomUUID()}`;
@@ -247,7 +247,7 @@ export class GameRoom {
       if (typeof body.botId !== "string" || !body.botId.startsWith("bot:")) return json({ error: "INVALID_BOT" }, 400);
       const result = this.state.storage.transactionSync(() => {
         const room = this.room();
-        const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
+        const host = this.sql.exec("SELECT telegram_id FROM players WHERE telegram_id NOT LIKE 'bot:%' ORDER BY rowid LIMIT 1").toArray()[0];
         if (!room || room.status !== "waiting") return "unavailable" as const;
         if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
         this.sql.exec("DELETE FROM players WHERE telegram_id=? AND telegram_id LIKE 'bot:%'", body.botId);
@@ -266,8 +266,9 @@ export class GameRoom {
         const result = dispatch(game, { type: "FORFEIT" }, pid(id));
         this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active");
         for (const event of result.events) this.addEvent(event);
+      } else {
+        this.sql.exec("DELETE FROM players WHERE telegram_id=?", id);
       }
-      this.sql.exec("DELETE FROM players WHERE telegram_id=?", id);
       this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
       return json(this.snapshot());
     }
@@ -293,7 +294,7 @@ export class GameRoom {
   private snapshot() {
     const room = this.room();
     if (!room) return null;
-    const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
+    const host = this.sql.exec("SELECT telegram_id FROM players WHERE telegram_id NOT LIKE 'bot:%' ORDER BY rowid LIMIT 1").toArray()[0];
     return { code: room.code, status: room.status, game_state: room.game_state ? JSON.parse(room.game_state) as GameState : null,
       target_score: room.target_score, host_id: host ? (String(host.telegram_id).startsWith("bot:") ? String(host.telegram_id) : pid(String(host.telegram_id))) : "",
       coin_side: room.coin_side, first_player_id: room.first_player_id ? (room.first_player_id.startsWith("bot:") ? room.first_player_id : pid(room.first_player_id)) : null, coin_revealed: room.coin_revealed,
