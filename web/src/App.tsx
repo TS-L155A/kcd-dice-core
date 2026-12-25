@@ -315,6 +315,18 @@ export default function App() {
     finally { setBusy(false); }
   };
 
+  const skipDisconnected = async () => {
+    if (!room || busy) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ state: GameState; events: unknown[] }>(`/api/rooms/${room.code}/skip-turn`, { method: 'POST' });
+      setGame(result.state);
+      setRoom(current => current ? { ...current, game_state: result.state } : current);
+      setSelected([]);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось пропустить ход'); }
+    finally { setBusy(false); }
+  };
+
   const removeBot = async (botId: string) => {
     if (!room || busy || room.host_id !== myId) return;
     setBusy(true); setError('');
@@ -450,6 +462,7 @@ export default function App() {
             {!botThinking && game.status === 'awaiting_decision' && <p className="table-hint">{isMyTurn ? 'Выбери очковые кости на столе' : 'Ожидаем выбор соперника'}</p>}
           </div>
           {secondsLeft !== null && activePlayer?.kind === 'human' && <div className={`turn-countdown ${secondsLeft <= 10 ? 'urgent' : ''}`}><span>ВРЕМЯ НА ХОД</span><strong>{Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}</strong></div>}
+          {room.turn_time_limit === 0 && room.host_id === myId && activePlayer?.id !== myId && activePlayer?.kind === 'human' && <button className="secondary-button wide" disabled={busy} onClick={() => void skipDisconnected()}>Пропустить ход отключённого игрока</button>}
           <div className="table-score"><span>ОЧКИ ЭТОГО ХОДА</span><strong>{(game.turn.turnScore + selectedPoints).toLocaleString('ru-RU')}</strong></div>
           {selected.length > 0 && <div className={`selection-preview ${score ? '' : 'is-invalid'}`}>
             {score ? `Выбранная комбинация: +${selectedPoints.toLocaleString('ru-RU')} очков` : 'Выбранные кости не образуют допустимую комбинацию'}
