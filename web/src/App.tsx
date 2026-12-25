@@ -14,7 +14,7 @@ type Room = {
   code: string;
   status: 'waiting' | 'active' | 'finished';
   game_state: GameState | null;
-  players: { id: string; name: string; kind?: 'human' | 'bot' }[];
+  players: { id: string; name: string; kind?: 'human' | 'bot'; online?: boolean }[];
   host_id: string;
   target_score: 2000 | 4000 | 8000;
   turn_time_limit: number;
@@ -412,7 +412,7 @@ export default function App() {
           const active = game && game.turn.playerId === player.id && game.status !== 'finished';
           return <div className={`player-card ${active ? 'active-player' : ''}`} key={player.id}>
             <div className="player-avatar">{index === 0 ? '♜' : '♞'}</div>
-            <div className="player-meta"><span>{player.name}{player.id === myId ? ' · ВЫ' : ''}</span><strong>{state?.totalScore ?? 0}</strong></div>
+            <div className="player-meta"><span>{player.name}{player.id === myId ? ' · ВЫ' : ''}</span><strong>{state?.totalScore ?? 0}</strong><small className={player.kind === 'bot' || player.online ? 'player-online' : 'player-offline'}>{player.kind === 'bot' ? 'БОТ' : player.online ? 'В СЕТИ' : 'НЕ В СЕТИ'}</small></div>
             {room.status === 'waiting' && player.kind === 'bot' && room.host_id === myId && <button className="remove-bot-button" disabled={busy} onClick={() => void removeBot(player.id)} aria-label={`Удалить ${player.name}`}>×</button>}
             {scorePopup?.playerId === player.id && <span className="score-pop" key={scorePopup.key}>+{scorePopup.points.toLocaleString('ru-RU')}</span>}
             {active && <span className="turn-tag">ХОД</span>}

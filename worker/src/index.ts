@@ -337,7 +337,15 @@ export class GameRoom {
       target_score: room.target_score, turn_time_limit: room.turn_time_limit, turn_deadline: room.turn_deadline, host_id: host ? (String(host.telegram_id).startsWith("bot:") ? String(host.telegram_id) : pid(String(host.telegram_id))) : "",
       coin_side: room.coin_side, first_player_id: room.first_player_id ? (room.first_player_id.startsWith("bot:") ? room.first_player_id : pid(room.first_player_id)) : null, coin_revealed: room.coin_revealed,
       created_at: this.sql.exec("SELECT created_at FROM room LIMIT 1").toArray()[0]?.created_at,
-      players: this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY rowid").toArray().map(p => { const playerId = String(p.telegram_id); return { id: playerId.startsWith("bot:") ? playerId : pid(playerId), name: String(p.display_name), kind: playerId.startsWith("bot:") ? "bot" : "human" }; }) };
+      players: this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY rowid").toArray().map(p => {
+        const playerId = String(p.telegram_id);
+        const isBot = playerId.startsWith("bot:");
+        const online = isBot || this.state.getWebSockets().some(socket => {
+          const attachment = socket.deserializeAttachment() as { telegramId?: string } | null;
+          return attachment?.telegramId === playerId;
+        });
+        return { id: isBot ? playerId : pid(playerId), name: String(p.display_name), kind: isBot ? "bot" : "human", online };
+      }) };
   }
   private isMember(id: string): boolean { return this.sql.exec("SELECT 1 FROM players WHERE telegram_id=?", id).toArray().length > 0; }
   private addEvent(event: unknown): void { this.sql.exec("INSERT INTO events(event,created_at) VALUES(?,?)", JSON.stringify(event), new Date().toISOString()); }
@@ -638,7 +646,10 @@ export class GameRoom {
   }
   async webSocketClose(ws: WebSocket): Promise<void> {
     const attachment = ws.deserializeAttachment() as { telegramId?: string } | null;
-    if (attachment?.telegramId) this.sql.exec("INSERT INTO player_presence(telegram_id,last_seen) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET last_seen=excluded.last_seen", attachment.telegramId, Date.now());
+    if (attachment?.telegramId) {
+      this.sql.exec("INSERT INTO player_presence(telegram_id,last_seen) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET last_seen=excluded.last_seen", attachment.telegramId, Date.now());
+      this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
+    }
   }
   async webSocketError(ws: WebSocket): Promise<void> { await this.webSocketClose(ws); }
 
