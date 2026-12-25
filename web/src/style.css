@@ -321,3 +321,9 @@ button:focus-visible, input:focus-visible {
 .final-placements{list-style:none;padding:0;margin:18px 0;text-align:left}
 .final-placements li{display:flex;justify-content:space-between;gap:12px;padding:9px 4px;border-bottom:1px solid rgba(214,185,139,.18)}
 @media(max-width:420px){.scoreboard{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.player-card{padding:8px}.player-avatar{display:none}.player-meta span{font-size:12px}.player-meta strong{font-size:17px}.turn-tag{font-size:9px}.target-score-option{padding:8px 9px;font-size:11px}}
+
+.first-player-scene{min-height:250px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
+.first-player-spinner{font-size:72px;line-height:1;animation:first-player-spin 1.1s cubic-bezier(.4,0,.2,1) infinite;filter:drop-shadow(0 0 16px rgba(214,185,139,.45))}
+.first-player-scene.is-finished .first-player-spinner{animation:first-player-land .45s ease-out forwards}
+@keyframes first-player-spin{0%{transform:rotate(-25deg) scale(.8);opacity:.65}50%{transform:rotate(190deg) scale(1.12);opacity:1}100%{transform:rotate(335deg) scale(.8);opacity:.65}}
+@keyframes first-player-land{to{transform:rotate(0) scale(1.15)}}

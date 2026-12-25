@@ -105,7 +105,12 @@ export default function App() {
       setCoinAnimationFinished(false);
       return;
     }
-    if (!coinAnimationFinished || !room?.code || !tg?.initData) return;
+    const animation = window.setTimeout(() => setCoinAnimationFinished(true), 2600);
+    return () => window.clearTimeout(animation);
+  }, [coinTossPending, room?.first_player_id]);
+
+  useEffect(() => {
+    if (!coinTossPending || !coinAnimationFinished || !room?.code || !tg?.initData) return;
 
     // Keep the result on screen for two full seconds after the coin has landed.
     const timer = window.setTimeout(() => {
@@ -428,9 +433,9 @@ export default function App() {
           <div className="table-caption"><span>THE OLD BOAR TAVERN</span><span>ХОД {game.turn.turnNumber}</span></div>
           <div className="table-inlay">
             <div className={`table-message ${coinTossPending || botThinking ? 'bot-thinking' : showingHumanPreview ? 'bot-thinking' : ''}`}>{coinTossPending ? 'СУДЬБА РЕШИТ, КТО НАЧНЁТ' : botThinking ? (botActionLabel || 'Соперник ходит…') : showingHumanPreview ? humanPreview!.actionLabel : isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
-            {coinTossPending ? <div className={`coin-toss-scene ${coinAnimationFinished ? 'is-finished' : ''}`} aria-live="polite">
-              <Coin3D side={room.coin_side ?? 'heads'} onComplete={() => setCoinAnimationFinished(true)} />
-              <div className="coin-result">{coinAnimationFinished ? 'ПЕРВЫЙ ИГРОК ВЫБРАН' : 'Определяем первого игрока…'}</div>
+            {coinTossPending ? <div className={`first-player-scene ${coinAnimationFinished ? 'is-finished' : ''}`} aria-live="polite">
+              <div className="first-player-spinner">⚔</div>
+              <div className="coin-result">{coinAnimationFinished ? 'ПЕРВЫЙ ИГРОК ВЫБРАН' : 'Выбираем первого игрока…'}</div>
               <div className="coin-winner-banner">Первым ходит <strong>{room.players.find(player => player.id === room.first_player_id)?.name ?? 'игрок'}</strong></div>
             </div> : <Dice3D
               dice={game.turn.dice}
