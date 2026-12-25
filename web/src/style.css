@@ -327,3 +327,6 @@ button:focus-visible, input:focus-visible {
 .first-player-scene.is-finished .first-player-spinner{animation:first-player-land .45s ease-out forwards}
 @keyframes first-player-spin{0%{transform:rotate(-25deg) scale(.8);opacity:.65}50%{transform:rotate(190deg) scale(1.12);opacity:1}100%{transform:rotate(335deg) scale(.8);opacity:.65}}
 @keyframes first-player-land{to{transform:rotate(0) scale(1.15)}}
+
+.player-meta small{display:block;margin-top:2px;font-size:9px;letter-spacing:.1em;opacity:.72}
+.player-online{color:#91b58d}.player-offline{color:#d78a76}
