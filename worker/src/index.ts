@@ -131,6 +131,7 @@ export class GameRoom {
         if (this.room()) return false;
         this.sql.exec("INSERT INTO room(code,status,created_at,turn_time_limit) VALUES(?, 'waiting', ?, 60)", code, new Date().toISOString());
         this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
+        this.sql.exec("INSERT INTO player_presence(telegram_id,last_seen) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET last_seen=excluded.last_seen", id, Date.now());
         return true;
       });
       if (!created) return json({ error: "ROOM_CODE_COLLISION" }, 409);
@@ -146,7 +147,7 @@ export class GameRoom {
           const count = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players").toArray()[0]?.n ?? 0);
           if (room.status !== "waiting" || count >= 8) return "unavailable" as const;
           this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
-
+          this.sql.exec("INSERT INTO player_presence(telegram_id,last_seen) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET last_seen=excluded.last_seen", id, Date.now());
         }
         return "ok" as const;
       });
@@ -642,6 +643,7 @@ export class GameRoom {
     server.serializeAttachment({ telegramId: String(row.telegram_id) });
     this.sql.exec("INSERT INTO player_presence(telegram_id,last_seen) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET last_seen=excluded.last_seen", String(row.telegram_id), Date.now());
     server.send(JSON.stringify({ type: "ROOM_UPDATED", room: this.snapshot() }));
+    this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
     return new Response(null, { status: 101, webSocket: client });
   }
   async webSocketClose(ws: WebSocket): Promise<void> {
