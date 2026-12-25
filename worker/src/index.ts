@@ -244,7 +244,9 @@ export class GameRoom {
         if (!room || room.status !== "waiting" || count >= 8) return "unavailable" as const;
         if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
         const botId = `bot:${difficulty}:${crypto.randomUUID()}`;
-        const botName = difficulty === "hard" ? "Генри" : "Птачек";
+        const baseName = difficulty === "hard" ? "Генри" : "Птачек";
+        const sameNameCount = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players WHERE display_name LIKE ?", baseName + "%").toArray()[0]?.n ?? 0);
+        const botName = sameNameCount === 0 ? baseName : `${baseName} ${sameNameCount + 1}`;
         this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", botId, botName, new Date().toISOString());
         return "ok" as const;
       });
