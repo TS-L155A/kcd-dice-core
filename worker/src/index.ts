@@ -84,9 +84,9 @@ export default {
         ? await stub(env, code).fetch("https://room.internal/ticket", { method: "POST", headers: headersToRoom })
         : json({ error: "INVALID_ROOM_CODE" }, 400);
     } else {
-      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events|bot|preview|config|start|coin-done))?$/);
+      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events|bot|remove-bot|leave|preview|config|start|coin-done))?$/);
       if (match) {
-        const target = match[2] === "join" ? "join" : match[2] === "actions" ? "actions" : match[2] === "events" ? "events" : match[2] === "bot" ? "bot" : match[2] === "preview" ? "preview" : match[2] === "config" ? "config" : match[2] === "start" ? "start" : match[2] === "coin-done" ? "coin-done" : "room";
+        const target = match[2] ?? "room";
         response = await stub(env, match[1]!).fetch("https://room.internal/" + target, {
           method: request.method, headers: headersToRoom,
           body: request.method === "POST" ? await request.text() : undefined,
@@ -141,7 +141,7 @@ export class GameRoom {
         if (!room) return "not_found" as const;
         if (!this.isMember(id)) {
           const count = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players").toArray()[0]?.n ?? 0);
-          if (room.status !== "waiting" || count >= 2) return "unavailable" as const;
+          if (room.status !== "waiting" || count >= 8) return "unavailable" as const;
           this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
 
         }
@@ -179,16 +179,16 @@ export class GameRoom {
         const room = this.room();
         const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
         const players = this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY rowid").toArray();
-        if (!room || room.status !== "waiting" || players.length !== 2) return "unavailable" as const;
+        if (!room || room.status !== "waiting" || players.length < 2 || players.length > 8) return "unavailable" as const;
         if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
-        const coinSide = (crypto.getRandomValues(new Uint8Array(1))[0]! & 1) === 0 ? "heads" : "tails";
-        const startingPlayerIndex = coinSide === "heads" ? 0 : 1;
+        const startingPlayerIndex = crypto.getRandomValues(new Uint32Array(1))[0]! % players.length;
         const firstPlayerId = String(players[startingPlayerIndex]!.telegram_id);
+        const coinSide = "heads";
         const game = createGame({ startingPlayerIndex, players: players.map(p => {
           const playerId = String(p.telegram_id);
           const isBot = playerId.startsWith("bot:");
           return { id: isBot ? playerId : pid(playerId), name: String(p.display_name), kind: isBot ? "bot" as const : "human" as const,
-            ...(isBot ? { botDifficulty: playerId === "bot:henry" ? "hard" as const : "easy" as const } : {}) };
+            ...(isBot ? { botDifficulty: playerId.startsWith("bot:hard:") ? "hard" as const : "easy" as const } : {}) };
         }), config: { targetScore: Number(room.target_score) } });
         this.sql.exec("UPDATE room SET status='active',game_state=?,coin_side=?,first_player_id=?,coin_revealed=0", JSON.stringify(game), coinSide, firstPlayerId);
         for (const event of game.events) this.addEvent(event);
@@ -229,13 +229,45 @@ export class GameRoom {
       const result = this.state.storage.transactionSync(() => {
         const room = this.room();
         const count = Number(this.sql.exec("SELECT COUNT(*) AS n FROM players").toArray()[0]?.n ?? 0);
-        if (!room || room.status !== "waiting" || count !== 1) return "unavailable" as const;
-        const botId = difficulty === "hard" ? "bot:henry" : "bot:ptacek";
+        const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
+        if (!room || room.status !== "waiting" || count >= 8) return "unavailable" as const;
+        if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
+        const botId = `bot:${difficulty}:${crypto.randomUUID()}`;
         const botName = difficulty === "hard" ? "Генри" : "Птачек";
         this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", botId, botName, new Date().toISOString());
         return "ok" as const;
       });
       if (result === "unavailable") return json({ error: "ROOM_UNAVAILABLE" }, 409);
+      if (result === "forbidden") return json({ error: "HOST_ONLY" }, 403);
+      this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
+      return json(this.snapshot());
+    }
+    if (url.pathname === "/remove-bot" && request.method === "POST") {
+      const body = await request.json().catch(() => ({})) as { botId?: unknown };
+      if (typeof body.botId !== "string" || !body.botId.startsWith("bot:")) return json({ error: "INVALID_BOT" }, 400);
+      const result = this.state.storage.transactionSync(() => {
+        const room = this.room();
+        const host = this.sql.exec("SELECT telegram_id FROM players ORDER BY rowid LIMIT 1").toArray()[0];
+        if (!room || room.status !== "waiting") return "unavailable" as const;
+        if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
+        this.sql.exec("DELETE FROM players WHERE telegram_id=? AND telegram_id LIKE 'bot:%'", body.botId);
+        return "ok" as const;
+      });
+      if (result === "unavailable") return json({ error: "ROOM_UNAVAILABLE" }, 409);
+      if (result === "forbidden") return json({ error: "HOST_ONLY" }, 403);
+      this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
+      return json(this.snapshot());
+    }
+    if (url.pathname === "/leave" && request.method === "POST") {
+      const room = this.room();
+      if (!room || !this.isMember(id)) return json({ error: "ROOM_NOT_FOUND" }, 404);
+      if (room.status === "active" && room.game_state) {
+        const game = JSON.parse(room.game_state) as GameState;
+        const result = dispatch(game, { type: "FORFEIT" }, pid(id));
+        this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active");
+        for (const event of result.events) this.addEvent(event);
+      }
+      this.sql.exec("DELETE FROM players WHERE telegram_id=?", id);
       this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
       return json(this.snapshot());
     }
@@ -355,7 +387,7 @@ export class GameRoom {
         if (rolledEvent?.type === "dice_rolled") {
           for (const die of rolledEvent.rolledDice) rolledValues.set(die.id, die.value);
         }
-        const visualBase = beforeRoll;
+        const visualBase = beforeRoll as GameState | null;
         if (visualBase) {
           const visualDice = visualBase.turn.dice.map(die => {
             const value = rolledValues.get(die.id);
@@ -419,7 +451,7 @@ export class GameRoom {
         }
 
         const action = chooseBotAction(state, active.botDifficulty);
-        if (action.type === "FORFEIT") {
+        if (action.type === "FORFEIT" || action.type === "SKIP_TURN") {
           this.broadcast({ type: "BOT_ACTION_PREVIEW", selectedDieIds: [], actionLabel: "Соперник пропускает ход…" });
           await delay(AI_ACTION_DELAY_MS);
           const result = dispatch(state, action, active.id);
@@ -474,7 +506,7 @@ export class GameRoom {
             this.broadcast({ type: "BOT_TURN_FINISHED" });
           }
         } else {
-          const selectedDieIds = [...action.selectedDieIds];
+          const selectedDieIds = action.type === "KEEP_AND_ROLL" || action.type === "KEEP_AND_BANK" ? [...action.selectedDieIds] : [];
           const actionLabel = action.type === "KEEP_AND_BANK" ? "Забирает очки…" : "Оставляет кости и бросает…";
           const shownIds: string[] = [];
           for (const dieId of selectedDieIds) {

@@ -281,7 +281,7 @@ export default function App() {
   };
 
   const startGame = async () => {
-    if (!room || busy || room.host_id !== myId || room.players.length !== 2) return;
+    if (!room || busy || room.host_id !== myId || room.players.length < 2 || room.players.length > 8) return;
     setBusy(true); setError('');
     try {
       const started = await api<Room>(`/api/rooms/${room.code}/start`, { method: 'POST' });
@@ -291,7 +291,7 @@ export default function App() {
   };
 
   const addBot = async (difficulty: 'hard' | 'easy') => {
-    if (!room || busy) return;
+    if (!room || busy || room.host_id !== myId || room.players.length >= 8) return;
     setBusy(true); setError('');
     try {
       const updated = await api<Room>(`/api/rooms/${room.code}/bot`, {
@@ -299,6 +299,27 @@ export default function App() {
       });
       acceptRoom(updated);
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось добавить соперника'); }
+    finally { setBusy(false); }
+  };
+
+  const removeBot = async (botId: string) => {
+    if (!room || busy || room.host_id !== myId) return;
+    setBusy(true); setError('');
+    try {
+      const updated = await api<Room>(`/api/rooms/${room.code}/remove-bot`, { method: 'POST', body: JSON.stringify({ botId }) });
+      acceptRoom(updated);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось удалить бота'); }
+    finally { setBusy(false); }
+  };
+
+  const leaveRoom = async () => {
+    if (!room || busy) return;
+    setBusy(true); setError('');
+    try {
+      await api<Room>(`/api/rooms/${room.code}/leave`, { method: 'POST' });
+      window.localStorage.removeItem('kcd-dice-room');
+      setRoom(null); setGame(null); setSelected([]);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось выйти из комнаты'); }
     finally { setBusy(false); }
   };
 
@@ -367,12 +388,13 @@ export default function App() {
           return <div className={`player-card ${active ? 'active-player' : ''}`} key={player.id}>
             <div className="player-avatar">{index === 0 ? '♜' : '♞'}</div>
             <div className="player-meta"><span>{player.name}{player.id === myId ? ' · ВЫ' : ''}</span><strong>{state?.totalScore ?? 0}</strong></div>
+            {room.status === 'waiting' && player.kind === 'bot' && room.host_id === myId && <button className="remove-bot-button" disabled={busy} onClick={() => void removeBot(player.id)} aria-label={`Удалить ${player.name}`}>×</button>}
             {scorePopup?.playerId === player.id && <span className="score-pop" key={scorePopup.key}>+{scorePopup.points.toLocaleString('ru-RU')}</span>}
             {active && <span className="turn-tag">ХОД</span>}
           </div>;
         })}
         {room.status === 'waiting' && <>
-          <div className="waiting-player"><span className="pulse-dot" /> {room.players.length < 2 ? 'Ждём второго игрока…' : 'Соперник за столом. Можно начинать!'}</div>
+          <div className="waiting-player"><span className="pulse-dot" /> {room.players.length}/8 мест занято · {room.players.length < 2 ? 'Нужно минимум два игрока' : 'Можно начинать!'}</div>
           <div className="lobby-settings">
             <span className="eyebrow">ДЛИТЕЛЬНОСТЬ ПАРТИИ</span>
             <div className="target-score-options">
@@ -380,14 +402,15 @@ export default function App() {
             </div>
             <span className="lobby-setting-note">{room.host_id === myId ? 'Вы — хозяин комнаты. Выберите цель и начните партию.' : 'Длительность выбирает хозяин комнаты.'}</span>
           </div>
-          {room.players.length === 1 && room.players.some(player => player.id === myId) && <div className="bot-choices">
+          {room.host_id === myId && room.players.length < 8 && <div className="bot-choices">
             <span className="eyebrow">ИЛИ СЫГРАТЬ ПРОТИВ БОТА</span>
             <div className="bot-choice-row">
               <button className="secondary-button" disabled={busy} onClick={() => void addBot('hard')}>Генри · Сложный</button>
               <button className="secondary-button" disabled={busy} onClick={() => void addBot('easy')}>Птачек · Лёгкий</button>
             </div>
           </div>}
-          {room.host_id === myId && <button className="primary-button wide lobby-start" disabled={busy || room.players.length !== 2} onClick={() => void startGame()}>{room.players.length === 2 ? 'Начать игру' : 'Ожидаем соперника'}</button>}
+          {room.host_id === myId && <button className="primary-button wide lobby-start" disabled={busy || room.players.length < 2} onClick={() => void startGame()}>{room.players.length >= 2 ? 'Начать игру' : 'Ожидаем второго игрока'}</button>}
+          <button className="secondary-button wide" disabled={busy} onClick={() => void leaveRoom()}>Выйти из комнаты</button>
         </>}
       </section>
 
@@ -398,8 +421,8 @@ export default function App() {
             <div className={`table-message ${coinTossPending || botThinking ? 'bot-thinking' : showingHumanPreview ? 'bot-thinking' : ''}`}>{coinTossPending ? 'СУДЬБА РЕШИТ, КТО НАЧНЁТ' : botThinking ? (botActionLabel || 'Соперник ходит…') : showingHumanPreview ? humanPreview!.actionLabel : isMyTurn ? 'ВАШ ХОД' : `ХОДИТ ${activePlayer?.name?.toUpperCase() ?? 'СОПЕРНИК'}`}</div>
             {coinTossPending ? <div className={`coin-toss-scene ${coinAnimationFinished ? 'is-finished' : ''}`} aria-live="polite">
               <Coin3D side={room.coin_side ?? 'heads'} onComplete={() => setCoinAnimationFinished(true)} />
-              <div className="coin-result">{coinAnimationFinished ? 'РЕЗУЛЬТАТ ОПРЕДЕЛЁН' : 'Подбрасываем монету…'}</div>
-              <div className="coin-winner-banner">Первый ход начинает <strong>{room.players.find(player => player.id === room.first_player_id)?.name ?? 'игрок'}</strong></div>
+              <div className="coin-result">{coinAnimationFinished ? 'ПЕРВЫЙ ИГРОК ВЫБРАН' : 'Определяем первого игрока…'}</div>
+              <div className="coin-winner-banner">Первым ходит <strong>{room.players.find(player => player.id === room.first_player_id)?.name ?? 'игрок'}</strong></div>
             </div> : <Dice3D
               dice={game.turn.dice}
               selectedIds={botThinking ? botPreviewIds : showingHumanPreview ? humanPreview!.selectedDieIds : selected}
@@ -434,7 +457,7 @@ export default function App() {
         <p>{game.players.find(p => p.id === game.winnerId)?.name ?? 'Результат партии'}</p>
         <button className="secondary-button" onClick={() => { setRoom(null); setGame(null); }}>В лобби</button>
       </section> : null}
-      <div className="bottom-note"><Swords size={14} /> {game?.finalRound ? 'ФИНАЛЬНЫЙ РАУНД' : `ИГРА ДО ${(game?.config.targetScore ?? room.target_score).toLocaleString('ru-RU')} ОЧКОВ`} <span>·</span> {room.players.length}/2 ИГРОКА</div>
+      <div className="bottom-note"><Swords size={14} /> {game?.finalRound ? 'ФИНАЛЬНЫЙ РАУНД' : `ИГРА ДО ${(game?.config.targetScore ?? room.target_score).toLocaleString('ru-RU')} ОЧКОВ`} <span>·</span> {room.players.length}/8 ИГРОКОВ</div>
     </>}
 
     {rulesOpen && <div className="rules-backdrop" role="presentation" onClick={() => setRulesOpen(false)}>
