@@ -297,11 +297,11 @@ export class GameRoom {
       if (room.status === "active" && room.game_state) {
         const game = JSON.parse(room.game_state) as GameState;
         const result = dispatch(game, { type: "FORFEIT" }, pid(id));
-        const changedTurn = result.state.turn.turnNumber !== currentState.turn.turnNumber;
-        const nextPlayer = result.state.status === "finished" ? null : getActivePlayer(result.state);
-        const deadline = changedTurn && nextPlayer?.kind === "human" && room.turn_time_limit > 0 ? Date.now() + room.turn_time_limit * 1000 : (changedTurn ? null : room.turn_deadline);
-        this.sql.exec("UPDATE room SET game_state=?,status=?,turn_deadline=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active", deadline);
+        this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active");
         for (const event of result.events) this.addEvent(event);
+        this.sql.exec("DELETE FROM players WHERE telegram_id=?", id);
+        const advanced = await this.advanceBots(result.state);
+        await this.scheduleTurnDeadline(advanced.state);
       } else {
         this.sql.exec("DELETE FROM players WHERE telegram_id=?", id);
       }
@@ -411,7 +411,11 @@ export class GameRoom {
           if (action.type === "ROLL_DICE") beforeRoll = currentState;
           result = dispatch(currentState, action, pid(id));
         }
-        this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active");
+        const changedTurn = result.state.turn.turnNumber !== currentState.turn.turnNumber;
+        const nextPlayer = result.state.status === "finished" ? null : getActivePlayer(result.state);
+        const deadline = changedTurn && nextPlayer?.kind === "human" && room.turn_time_limit > 0
+          ? Date.now() + room.turn_time_limit * 1000 : (changedTurn ? null : room.turn_deadline);
+        this.sql.exec("UPDATE room SET game_state=?,status=?,turn_deadline=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active", deadline);
         for (const event of result.events) this.addEvent(event);
         return result;
       });
