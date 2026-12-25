@@ -424,7 +424,8 @@ export class GameRoom {
         }
         const changedTurn = result.state.turn.turnNumber !== currentState.turn.turnNumber;
         const nextPlayer = result.state.status === "finished" ? null : getActivePlayer(result.state);
-        const deadline = changedTurn && nextPlayer?.kind === "human" && room.turn_time_limit > 0
+        const wasBust = result.events.some(event => event.type === "turn_busted");
+        const deadline = changedTurn && !wasBust && nextPlayer?.kind === "human" && room.turn_time_limit > 0
           ? Date.now() + room.turn_time_limit * 1000 : (changedTurn ? null : room.turn_deadline);
         this.sql.exec("UPDATE room SET game_state=?,status=?,turn_deadline=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active", deadline);
         for (const event of result.events) this.addEvent(event);
@@ -617,6 +618,10 @@ export class GameRoom {
       this.broadcast({ type: "FIRST_PLAYER_SELECTED", playerId: game.turn.playerId, playerName: active.name });
       const advanced = await this.advanceBots(game);
       await this.scheduleTurnDeadline(advanced.state);
+      return;
+    }
+    if (this.actionInProgress || this.botTurnInProgress) {
+      await this.state.storage.setAlarm(Date.now() + 250);
       return;
     }
     if (room.turn_deadline === null || room.turn_deadline > Date.now()) { await this.scheduleTurnDeadline(game); return; }
