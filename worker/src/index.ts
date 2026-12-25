@@ -84,7 +84,7 @@ export default {
         ? await stub(env, code).fetch("https://room.internal/ticket", { method: "POST", headers: headersToRoom })
         : json({ error: "INVALID_ROOM_CODE" }, 400);
     } else {
-      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events|bot|remove-bot|leave|preview|config|start|coin-done))?$/);
+      const match = url.pathname.match(/^\/api\/rooms\/((?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10}))(?:\/(join|actions|events|bot|remove-bot|leave|skip-turn|preview|config|start|coin-done))?$/);
       if (match) {
         const target = match[2] ?? "room";
         response = await stub(env, match[1]!).fetch("https://room.internal/" + target, {
@@ -120,6 +120,7 @@ export class GameRoom {
     this.sql.exec("CREATE TABLE IF NOT EXISTS players (telegram_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, joined_at TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, created_at TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS ws_tickets (ticket TEXT PRIMARY KEY, telegram_id TEXT NOT NULL, expires_at INTEGER NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS player_presence (telegram_id TEXT PRIMARY KEY, last_seen INTEGER NOT NULL)");
   }
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url), id = request.headers.get("X-Player-Id") ?? "";
@@ -267,6 +268,28 @@ export class GameRoom {
       if (result === "forbidden") return json({ error: "HOST_ONLY" }, 403);
       this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
       return json(this.snapshot());
+    }
+    if (url.pathname === "/skip-turn" && request.method === "POST") {
+      const room = this.room();
+      if (!room || room.status !== "active" || !room.game_state || room.turn_time_limit !== 0) return json({ error: "SKIP_NOT_AVAILABLE" }, 409);
+      const host = this.sql.exec("SELECT telegram_id FROM players WHERE telegram_id NOT LIKE 'bot:%' ORDER BY rowid LIMIT 1").toArray()[0];
+      if (String(host?.telegram_id ?? "") !== id) return json({ error: "HOST_ONLY" }, 403);
+      const game = JSON.parse(room.game_state) as GameState;
+      const active = getActivePlayer(game);
+      if (active.kind !== "human" || active.id === pid(id)) return json({ error: "SKIP_NOT_AVAILABLE" }, 409);
+      const connected = this.state.getWebSockets().some(socket => {
+        const attachment = socket.deserializeAttachment() as { telegramId?: string } | null;
+        return attachment?.telegramId === active.id.replace(/^tg:/, "");
+      });
+      const lastSeen = Number(this.sql.exec("SELECT last_seen FROM player_presence WHERE telegram_id=?", active.id.replace(/^tg:/, "")).toArray()[0]?.last_seen ?? Date.now());
+      if (connected || Date.now() - lastSeen < 60000) return json({ error: "PLAYER_NOT_DISCONNECTED_LONG_ENOUGH" }, 409);
+      const result = dispatch(game, { type: "SKIP_TURN" }, active.id);
+      this.sql.exec("UPDATE room SET game_state=?,turn_deadline=NULL", JSON.stringify(result.state));
+      for (const event of result.events) this.addEvent(event);
+      this.broadcast({ type: "GAME_UPDATED", state: result.state, events: result.events });
+      const advanced = await this.advanceBots(result.state);
+      await this.scheduleTurnDeadline(advanced.state);
+      return json({ state: advanced.state, events: [...result.events, ...advanced.events] });
     }
     if (url.pathname === "/leave" && request.method === "POST") {
       const room = this.room();
@@ -603,9 +626,16 @@ export class GameRoom {
     const pair = new WebSocketPair(), client = pair[0], server = pair[1];
     this.state.acceptWebSocket(server);
     server.serializeAttachment({ telegramId: String(row.telegram_id) });
+    this.sql.exec("INSERT INTO player_presence(telegram_id,last_seen) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET last_seen=excluded.last_seen", String(row.telegram_id), Date.now());
     server.send(JSON.stringify({ type: "ROOM_UPDATED", room: this.snapshot() }));
     return new Response(null, { status: 101, webSocket: client });
   }
+  async webSocketClose(ws: WebSocket): Promise<void> {
+    const attachment = ws.deserializeAttachment() as { telegramId?: string } | null;
+    if (attachment?.telegramId) this.sql.exec("INSERT INTO player_presence(telegram_id,last_seen) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET last_seen=excluded.last_seen", attachment.telegramId, Date.now());
+  }
+  async webSocketError(ws: WebSocket): Promise<void> { await this.webSocketClose(ws); }
+
   private broadcastExcept(telegramId: string, payload: unknown): void {
     const message = JSON.stringify(payload);
     for (const socket of this.state.getWebSockets()) {
