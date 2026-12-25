@@ -111,6 +111,8 @@ export class GameRoom {
   constructor(private state: DurableObjectState, _env: Env) {
     this.sql = state.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS room (code TEXT PRIMARY KEY, status TEXT NOT NULL, game_state TEXT, created_at TEXT NOT NULL, target_score INTEGER NOT NULL DEFAULT 2000)");
+    try { this.sql.exec("ALTER TABLE room ADD COLUMN turn_time_limit INTEGER NOT NULL DEFAULT 0"); } catch { /* exists */ }
+    try { this.sql.exec("ALTER TABLE room ADD COLUMN turn_deadline INTEGER"); } catch { /* exists */ }
     try { this.sql.exec("ALTER TABLE room ADD COLUMN target_score INTEGER NOT NULL DEFAULT 2000"); } catch { /* column already exists */ }
     try { this.sql.exec("ALTER TABLE room ADD COLUMN coin_side TEXT"); } catch { /* column already exists */ }
     try { this.sql.exec("ALTER TABLE room ADD COLUMN first_player_id TEXT"); } catch { /* column already exists */ }
@@ -126,7 +128,7 @@ export class GameRoom {
       if (!id || !/^(?:[A-HJ-NP-Z2-9]{4}|[A-F0-9]{10})$/.test(code)) return json({ error: "INVALID_CREATE" }, 400);
       const created = this.state.storage.transactionSync(() => {
         if (this.room()) return false;
-        this.sql.exec("INSERT INTO room(code,status,created_at) VALUES(?, 'waiting', ?)", code, new Date().toISOString());
+        this.sql.exec("INSERT INTO room(code,status,created_at,turn_time_limit) VALUES(?, 'waiting', ?, 60)", code, new Date().toISOString());
         this.sql.exec("INSERT INTO players(telegram_id,display_name,joined_at) VALUES(?,?,?)", id, request.headers.get("X-Player-Name") ?? "Игрок", new Date().toISOString());
         return true;
       });
@@ -155,17 +157,20 @@ export class GameRoom {
     if (url.pathname === "/config" && request.method === "POST") {
       if (!this.isMember(id)) return json({ error: "ROOM_NOT_FOUND" }, 404);
       let targetScore: number;
+      let turnTimeLimit: number;
       try {
-        const body = await request.json() as { targetScore?: unknown };
+        const body = await request.json() as { targetScore?: unknown; turnTimeLimit?: unknown };
         if (![2000, 4000, 8000].includes(Number(body.targetScore))) return json({ error: "INVALID_TARGET_SCORE" }, 400);
+        if (![0, 30, 60, 90, 120].includes(Number(body.turnTimeLimit ?? 60))) return json({ error: "INVALID_TURN_TIME_LIMIT" }, 400);
         targetScore = Number(body.targetScore);
+        turnTimeLimit = Number(body.turnTimeLimit ?? 60);
       } catch { return json({ error: "INVALID_TARGET_SCORE" }, 400); }
       const result = this.state.storage.transactionSync(() => {
         const room = this.room();
         const host = this.sql.exec("SELECT telegram_id FROM players WHERE telegram_id NOT LIKE 'bot:%' ORDER BY rowid LIMIT 1").toArray()[0];
         if (!room || room.status !== "waiting") return "unavailable" as const;
         if (String(host?.telegram_id ?? "") !== id) return "forbidden" as const;
-        this.sql.exec("UPDATE room SET target_score=?", targetScore);
+        this.sql.exec("UPDATE room SET target_score=?,turn_time_limit=?", targetScore, turnTimeLimit);
         return "ok" as const;
       });
       if (result === "unavailable") return json({ error: "ROOM_UNAVAILABLE" }, 409);
@@ -190,7 +195,7 @@ export class GameRoom {
           return { id: isBot ? playerId : pid(playerId), name: String(p.display_name), kind: isBot ? "bot" as const : "human" as const,
             ...(isBot ? { botDifficulty: playerId.startsWith("bot:hard:") ? "hard" as const : "easy" as const } : {}) };
         }), config: { targetScore: Number(room.target_score) } });
-        this.sql.exec("UPDATE room SET status='active',game_state=?,coin_side=?,first_player_id=?,coin_revealed=0", JSON.stringify(game), coinSide, firstPlayerId);
+        this.sql.exec("UPDATE room SET status='active',game_state=?,coin_side=?,first_player_id=?,coin_revealed=0,turn_deadline=NULL", JSON.stringify(game), coinSide, firstPlayerId);
         for (const event of game.events) this.addEvent(event);
         return game as GameState;
       });
@@ -209,14 +214,16 @@ export class GameRoom {
         if (!room || room.status !== "active" || !room.game_state) return { error: "ROOM_UNAVAILABLE" as const };
         const game = JSON.parse(room.game_state) as GameState;
         if (room.coin_revealed) return { revealed: false as const, game };
-        this.sql.exec("UPDATE room SET coin_revealed=1");
+        const active = getActivePlayer(game);
+        const deadline = active.kind === "human" && room.turn_time_limit > 0 ? Date.now() + room.turn_time_limit * 1000 : null;
+        this.sql.exec("UPDATE room SET coin_revealed=1,turn_deadline=?", deadline);
         return { revealed: true as const, game };
       });
       if ("error" in result) return json({ error: result.error }, 409);
       if (result.revealed) {
-        await this.state.storage.deleteAlarm();
         this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
-        await this.advanceBots(result.game);
+        const advanced = await this.advanceBots(result.game);
+        await this.scheduleTurnDeadline(advanced.state);
       }
       return json(this.snapshot());
     }
@@ -267,7 +274,10 @@ export class GameRoom {
       if (room.status === "active" && room.game_state) {
         const game = JSON.parse(room.game_state) as GameState;
         const result = dispatch(game, { type: "FORFEIT" }, pid(id));
-        this.sql.exec("UPDATE room SET game_state=?,status=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active");
+        const changedTurn = result.state.turn.turnNumber !== currentState.turn.turnNumber;
+        const nextPlayer = result.state.status === "finished" ? null : getActivePlayer(result.state);
+        const deadline = changedTurn && nextPlayer?.kind === "human" && room.turn_time_limit > 0 ? Date.now() + room.turn_time_limit * 1000 : (changedTurn ? null : room.turn_deadline);
+        this.sql.exec("UPDATE room SET game_state=?,status=?,turn_deadline=?", JSON.stringify(result.state), result.state.status === "finished" ? "finished" : "active", deadline);
         for (const event of result.events) this.addEvent(event);
       } else {
         this.sql.exec("DELETE FROM players WHERE telegram_id=?", id);
@@ -290,16 +300,16 @@ export class GameRoom {
     if (url.pathname === "/actions" && request.method === "POST") return await this.applyAction(id, await request.json());
     return json({ error: "NOT_FOUND" }, 404);
   }
-  private room(): { code: string; status: string; game_state: string | null; target_score: number; coin_side: string | null; first_player_id: string | null; coin_revealed: boolean } | null {
-    const row = this.sql.exec("SELECT code,status,game_state,target_score,coin_side,first_player_id,coin_revealed FROM room LIMIT 1").toArray()[0];
-    return row ? { code: String(row.code), status: String(row.status), game_state: row.game_state == null ? null : String(row.game_state), target_score: Number(row.target_score ?? 2000), coin_side: row.coin_side == null ? null : String(row.coin_side), first_player_id: row.first_player_id == null ? null : String(row.first_player_id), coin_revealed: Number(row.coin_revealed ?? 1) === 1 } : null;
+  private room(): { code: string; status: string; game_state: string | null; target_score: number; coin_side: string | null; first_player_id: string | null; coin_revealed: boolean; turn_time_limit: number; turn_deadline: number | null } | null {
+    const row = this.sql.exec("SELECT code,status,game_state,target_score,coin_side,first_player_id,coin_revealed,turn_time_limit,turn_deadline FROM room LIMIT 1").toArray()[0];
+    return row ? { code: String(row.code), status: String(row.status), game_state: row.game_state == null ? null : String(row.game_state), target_score: Number(row.target_score ?? 2000), coin_side: row.coin_side == null ? null : String(row.coin_side), first_player_id: row.first_player_id == null ? null : String(row.first_player_id), coin_revealed: Number(row.coin_revealed ?? 1) === 1, turn_time_limit: Number(row.turn_time_limit ?? 0), turn_deadline: row.turn_deadline == null ? null : Number(row.turn_deadline) } : null;
   }
   private snapshot() {
     const room = this.room();
     if (!room) return null;
     const host = this.sql.exec("SELECT telegram_id FROM players WHERE telegram_id NOT LIKE 'bot:%' ORDER BY rowid LIMIT 1").toArray()[0];
     return { code: room.code, status: room.status, game_state: room.game_state ? JSON.parse(room.game_state) as GameState : null,
-      target_score: room.target_score, host_id: host ? (String(host.telegram_id).startsWith("bot:") ? String(host.telegram_id) : pid(String(host.telegram_id))) : "",
+      target_score: room.target_score, turn_time_limit: room.turn_time_limit, turn_deadline: room.turn_deadline, host_id: host ? (String(host.telegram_id).startsWith("bot:") ? String(host.telegram_id) : pid(String(host.telegram_id))) : "",
       coin_side: room.coin_side, first_player_id: room.first_player_id ? (room.first_player_id.startsWith("bot:") ? room.first_player_id : pid(room.first_player_id)) : null, coin_revealed: room.coin_revealed,
       created_at: this.sql.exec("SELECT created_at FROM room LIMIT 1").toArray()[0]?.created_at,
       players: this.sql.exec("SELECT telegram_id,display_name FROM players ORDER BY rowid").toArray().map(p => { const playerId = String(p.telegram_id); return { id: playerId.startsWith("bot:") ? playerId : pid(playerId), name: String(p.display_name), kind: playerId.startsWith("bot:") ? "bot" : "human" }; }) };
@@ -421,6 +431,7 @@ export class GameRoom {
       });
 
       const advanced = await this.advanceBots(transition.state);
+      await this.scheduleTurnDeadline(advanced.state);
       return json({ state: advanced.state, events: [...transition.events, ...advanced.events] });
     } catch (error) {
       if (error instanceof GameError) return json({ error: error.code, message: error.message }, 400);
@@ -540,18 +551,47 @@ export class GameRoom {
     }
   }
 
+  private async scheduleTurnDeadline(state: GameState): Promise<void> {
+    const room = this.room();
+    if (!room || room.status !== "active" || !room.coin_revealed || state.status === "finished") {
+      await this.state.storage.deleteAlarm(); return;
+    }
+    const active = getActivePlayer(state);
+    if (active.kind !== "human" || room.turn_time_limit <= 0) {
+      this.sql.exec("UPDATE room SET turn_deadline=NULL");
+      await this.state.storage.deleteAlarm(); return;
+    }
+    const deadline = room.turn_deadline ?? Date.now() + room.turn_time_limit * 1000;
+    this.sql.exec("UPDATE room SET turn_deadline=?", deadline);
+    await this.state.storage.setAlarm(deadline);
+    this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
+  }
+
   async alarm(): Promise<void> {
     const room = this.room();
-    if (!room || room.status !== "active" || room.coin_revealed || !room.game_state) return;
-    const game = JSON.parse(room.game_state) as GameState;
-    this.sql.exec("UPDATE room SET coin_revealed=1");
-    this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
-    this.broadcast({
-      type: "FIRST_PLAYER_SELECTED",
-      playerId: game.turn.playerId,
-      playerName: game.players.find(player => player.id === game.turn.playerId)?.name ?? "Игрок",
-    });
-    await this.advanceBots(game);
+    if (!room || room.status !== "active" || !room.game_state) return;
+    let game = JSON.parse(room.game_state) as GameState;
+    if (!room.coin_revealed) {
+      const active = getActivePlayer(game);
+      const deadline = active.kind === "human" && room.turn_time_limit > 0 ? Date.now() + room.turn_time_limit * 1000 : null;
+      this.sql.exec("UPDATE room SET coin_revealed=1,turn_deadline=?", deadline);
+      this.broadcast({ type: "ROOM_UPDATED", room: this.snapshot() });
+      this.broadcast({ type: "FIRST_PLAYER_SELECTED", playerId: game.turn.playerId, playerName: active.name });
+      const advanced = await this.advanceBots(game);
+      await this.scheduleTurnDeadline(advanced.state);
+      return;
+    }
+    if (room.turn_deadline === null || room.turn_deadline > Date.now()) { await this.scheduleTurnDeadline(game); return; }
+    const active = getActivePlayer(game);
+    if (active.kind !== "human") { await this.scheduleTurnDeadline(game); return; }
+    const result = dispatch(game, { type: "SKIP_TURN" }, active.id);
+    game = result.state;
+    this.sql.exec("UPDATE room SET game_state=?,status=?,turn_deadline=NULL", JSON.stringify(game), game.status === "finished" ? "finished" : "active");
+    for (const event of result.events) this.addEvent(event);
+    this.broadcast({ type: "TURN_TIMED_OUT", playerId: active.id });
+    this.broadcast({ type: "GAME_UPDATED", state: game, events: result.events });
+    const advanced = await this.advanceBots(game);
+    await this.scheduleTurnDeadline(advanced.state);
   }
 
   private connectWebSocket(request: Request): Response {

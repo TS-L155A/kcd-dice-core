@@ -308,3 +308,16 @@ button:focus-visible, input:focus-visible {
   animation: coin-winner-reveal .35s ease both;
 }
 .coin-result { min-height: 13px; }
+
+/* Multiplayer layout and turn clock */
+.scoreboard{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;width:100%}
+.player-card{min-width:0;position:relative}.player-meta{min-width:0;overflow:hidden}
+.player-meta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.remove-bot-button{border:0;background:transparent;color:#d6b98b;font-size:22px;cursor:pointer;padding:2px 8px}
+.turn-limit-setting{margin-top:14px}.turn-limit-setting .target-score-options{flex-wrap:wrap}
+.turn-countdown{display:flex;align-items:center;justify-content:center;gap:10px;margin:10px auto;padding:8px 14px;width:fit-content;border:1px solid rgba(214,185,139,.35);border-radius:12px}
+.turn-countdown span{font-size:11px;letter-spacing:.12em}.turn-countdown strong{font-variant-numeric:tabular-nums;font-size:24px}
+.turn-countdown.urgent{border-color:#c75b43;color:#e47c64}
+.final-placements{list-style:none;padding:0;margin:18px 0;text-align:left}
+.final-placements li{display:flex;justify-content:space-between;gap:12px;padding:9px 4px;border-bottom:1px solid rgba(214,185,139,.18)}
+@media(max-width:420px){.scoreboard{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.player-card{padding:8px}.player-avatar{display:none}.player-meta span{font-size:12px}.player-meta strong{font-size:17px}.turn-tag{font-size:9px}.target-score-option{padding:8px 9px;font-size:11px}}

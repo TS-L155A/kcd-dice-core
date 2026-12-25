@@ -17,6 +17,8 @@ type Room = {
   players: { id: string; name: string; kind?: 'human' | 'bot' }[];
   host_id: string;
   target_score: 2000 | 4000 | 8000;
+  turn_time_limit: number;
+  turn_deadline: number | null;
   coin_side: "heads" | "tails" | null;
   first_player_id: string | null;
   coin_revealed: boolean;
@@ -62,6 +64,7 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [scorePopup, setScorePopup] = useState<{ playerId: string; points: number; key: number } | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [clockNow, setClockNow] = useState(Date.now());
 
   const me = useMemo(() => {
     try {
@@ -85,6 +88,8 @@ export default function App() {
 
   const showingHumanPreview = !!humanPreview && humanPreview.playerId !== myId && !botThinking;
   const coinTossPending = !!game && !!room && room.status === 'active' && !room.coin_revealed && !!room.first_player_id;
+  useEffect(() => { const timer = window.setInterval(() => setClockNow(Date.now()), 250); return () => window.clearInterval(timer); }, []);
+  const secondsLeft = room?.turn_deadline ? Math.max(0, Math.ceil((room.turn_deadline - clockNow) / 1000)) : null;
 
   useEffect(() => {
     if (!humanPreview || humanPreview.actionLabel === 'Выбирает кости…' || humanPreview.actionLabel === 'Думает над ходом…') return;
@@ -268,12 +273,12 @@ export default function App() {
     finally { setBusy(false); }
   };
 
-  const setTargetScore = async (targetScore: 2000 | 4000 | 8000) => {
+  const setRoomConfig = async (targetScore: 2000 | 4000 | 8000, turnTimeLimit = room?.turn_time_limit ?? 60) => {
     if (!room || busy || room.status !== 'waiting' || room.host_id !== myId) return;
     setBusy(true); setError('');
     try {
       const updated = await api<Room>(`/api/rooms/${room.code}/config`, {
-        method: 'POST', body: JSON.stringify({ targetScore }),
+        method: 'POST', body: JSON.stringify({ targetScore, turnTimeLimit }),
       });
       acceptRoom(updated);
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось изменить длительность партии'); }
@@ -289,6 +294,9 @@ export default function App() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось начать партию'); }
     finally { setBusy(false); }
   };
+
+  const setTargetScore = (targetScore: 2000 | 4000 | 8000) => void setRoomConfig(targetScore);
+  const setTurnTimeLimit = (limit: number) => void setRoomConfig(room?.target_score ?? 2000, limit);
 
   const addBot = async (difficulty: 'hard' | 'easy') => {
     if (!room || busy || room.host_id !== myId || room.players.length >= 8) return;
@@ -396,11 +404,12 @@ export default function App() {
         {room.status === 'waiting' && <>
           <div className="waiting-player"><span className="pulse-dot" /> {room.players.length}/8 мест занято · {room.players.length < 2 ? 'Нужно минимум два игрока' : 'Можно начинать!'}</div>
           <div className="lobby-settings">
-            <span className="eyebrow">ДЛИТЕЛЬНОСТЬ ПАРТИИ</span>
+            <span className="eyebrow">ЦЕЛЬ ПАРТИИ</span>
             <div className="target-score-options">
               {[2000, 4000, 8000].map(value => <button key={value} className={`target-score-option ${room.target_score === value ? 'selected' : ''}`} disabled={busy || room.host_id !== myId} onClick={() => void setTargetScore(value as 2000 | 4000 | 8000)}>{value.toLocaleString('ru-RU')}</button>)}
             </div>
-            <span className="lobby-setting-note">{room.host_id === myId ? 'Вы — хозяин комнаты. Выберите цель и начните партию.' : 'Длительность выбирает хозяин комнаты.'}</span>
+            <div className="turn-limit-setting"><span className="eyebrow">ВРЕМЯ НА ХОД</span><div className="target-score-options">{[0,30,60,90,120].map(value => <button key={value} className={`target-score-option ${room.turn_time_limit === value ? 'selected' : ''}`} disabled={busy || room.host_id !== myId} onClick={() => setTurnTimeLimit(value)}>{value === 0 ? 'Без лимита' : `${value} сек`}</button>)}</div></div>
+            <span className="lobby-setting-note">{room.host_id === myId ? 'Вы — хозяин комнаты. Настройте правила и начните партию.' : 'Настройки партии выбирает хозяин комнаты.'}</span>
           </div>
           {room.host_id === myId && room.players.length < 8 && <div className="bot-choices">
             <span className="eyebrow">ИЛИ СЫГРАТЬ ПРОТИВ БОТА</span>
@@ -435,6 +444,7 @@ export default function App() {
             {!botThinking && game.status === 'awaiting_roll' && <p className="table-hint">{isMyTurn ? 'Все кости готовы к броску' : 'Соперник принимает решение'}</p>}
             {!botThinking && game.status === 'awaiting_decision' && <p className="table-hint">{isMyTurn ? 'Выбери очковые кости на столе' : 'Ожидаем выбор соперника'}</p>}
           </div>
+          {secondsLeft !== null && activePlayer?.kind === 'human' && <div className={`turn-countdown ${secondsLeft <= 10 ? 'urgent' : ''}`}><span>ВРЕМЯ НА ХОД</span><strong>{Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}</strong></div>}
           <div className="table-score"><span>ОЧКИ ЭТОГО ХОДА</span><strong>{(game.turn.turnScore + selectedPoints).toLocaleString('ru-RU')}</strong></div>
           {selected.length > 0 && <div className={`selection-preview ${score ? '' : 'is-invalid'}`}>
             {score ? `Выбранная комбинация: +${selectedPoints.toLocaleString('ru-RU')} очков` : 'Выбранные кости не образуют допустимую комбинацию'}
@@ -455,6 +465,7 @@ export default function App() {
       </> : game?.status === 'finished' ? <section className="welcome-panel result-panel">
         <div className="ornament">✦　✦　✦</div><h2>{game.winnerId === myId ? 'Победа!' : game.isDraw ? 'Ничья!' : 'Партия окончена'}</h2>
         <p>{game.players.find(p => p.id === game.winnerId)?.name ?? 'Результат партии'}</p>
+        <ol className="final-placements">{[...game.players].sort((x,y) => y.totalScore-x.totalScore).map((player,index) => <li key={player.id}><span>{index+1}. {player.name}</span><strong>{player.totalScore.toLocaleString('ru-RU')}</strong></li>)}</ol>
         <button className="secondary-button" onClick={() => { setRoom(null); setGame(null); }}>В лобби</button>
       </section> : null}
       <div className="bottom-note"><Swords size={14} /> {game?.finalRound ? 'ФИНАЛЬНЫЙ РАУНД' : `ИГРА ДО ${(game?.config.targetScore ?? room.target_score).toLocaleString('ru-RU')} ОЧКОВ`} <span>·</span> {room.players.length}/8 ИГРОКОВ</div>
