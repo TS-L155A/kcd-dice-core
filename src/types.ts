@@ -174,6 +174,12 @@ export type GameEvent =
       readonly isFinalTurn: boolean;
     }
   | {
+      readonly type: 'turn_skipped';
+      readonly turnNumber: number;
+      readonly playerId: string;
+      readonly lostPoints: number;
+    }
+  | {
       readonly type: 'player_forfeited';
       readonly turnNumber: number;
       readonly playerId: string;
@@ -208,7 +214,8 @@ export type GameAction =
   | { readonly type: 'ROLL_DICE' }
   | { readonly type: 'KEEP_AND_ROLL'; readonly selectedDieIds: readonly string[] }
   | { readonly type: 'KEEP_AND_BANK'; readonly selectedDieIds: readonly string[] }
-  | { readonly type: 'FORFEIT' };
+  | { readonly type: 'FORFEIT' }
+  | { readonly type: 'SKIP_TURN' };
 
 export interface DispatchResult {
   readonly state: GameState;

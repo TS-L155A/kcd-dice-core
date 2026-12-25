@@ -370,6 +370,46 @@ describe('engine', () => {
     expect(afterP1Forfeit.players[0]!.forfeited).toBe(true);
   });
 
+  it('supports SKIP_TURN for 3 and 8 players without forfeiting the player', () => {
+    for (const count of [3, 8]) {
+      const players = Array.from({ length: count }, (_, index) => ({
+        id: `p${index + 1}`, name: `Player ${index + 1}`, kind: 'human' as const,
+      }));
+      const initial = createGame({ players, startingPlayerIndex: 0 });
+      const skipped = dispatchWithActor(initial, { type: 'SKIP_TURN' }, 'p1');
+      expect(getActivePlayer(skipped.state).id).toBe('p2');
+      expect(skipped.state.players.find((p) => p.id === 'p1')?.forfeited).toBe(false);
+      expect(skipped.events).toContainEqual({ type: 'turn_skipped', turnNumber: 1, playerId: 'p1', lostPoints: 0 });
+    }
+  });
+
+  it('consumes one final-round turn when a player skips in an eight-player game', () => {
+    const players = Array.from({ length: 8 }, (_, index) => ({
+      id: `p${index + 1}`, name: `Player ${index + 1}`, kind: 'human' as const,
+    }));
+    let state = createGame({ players, startingPlayerIndex: 0, config: { targetScore: 1000, allowFinalRound: true } });
+    state = dispatch(state, { type: 'ROLL_DICE' }, createFixedFacesRng([1, 2, 3, 4, 5, 6])).state;
+    state = dispatch(state, { type: 'KEEP_AND_BANK', selectedDieIds: state.turn.dice.map((die) => die.id) }).state;
+    expect(getActivePlayer(state).id).toBe('p2');
+    expect(state.finalRound?.remainingPlayerIds).toHaveLength(6);
+    const skipped = dispatch(state, { type: 'SKIP_TURN' });
+    expect(getActivePlayer(skipped.state).id).toBe('p3');
+    expect(skipped.state.finalRound?.remainingPlayerIds).toHaveLength(5);
+    expect(skipped.state.players.find((p) => p.id === 'p2')?.forfeited).toBe(false);
+  });
+
+  it('removes forfeited players from the final-round queue', () => {
+    const players = Array.from({ length: 8 }, (_, index) => ({
+      id: `p${index + 1}`, name: `Player ${index + 1}`, kind: 'human' as const,
+    }));
+    let state = createGame({ players, startingPlayerIndex: 0, config: { targetScore: 1000, allowFinalRound: true } });
+    state = dispatch(state, { type: 'ROLL_DICE' }, createFixedFacesRng([1, 2, 3, 4, 5, 6])).state;
+    state = dispatch(state, { type: 'KEEP_AND_BANK', selectedDieIds: state.turn.dice.map((die) => die.id) }).state;
+    state = dispatchWithActor(state, { type: 'FORFEIT' }, 'p4').state;
+    expect(state.finalRound?.remainingPlayerIds).not.toContain('p4');
+    expect(getActivePlayer(state).id).toBe('p2');
+  });
+
   it('supports opening_only minBankScoreMode', () => {
     let state = createGame({
       players: [

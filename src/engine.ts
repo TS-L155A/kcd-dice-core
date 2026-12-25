@@ -339,7 +339,11 @@ function advanceTurn(
       return finishGameByHighestScore(state, players, emitted, 'score_target');
     }
 
-    const [nextPlayerId, ...restQueue] = finalRound.remainingPlayerIds;
+    const eligibleQueue = finalRound.remainingPlayerIds.filter((id) =>
+      players.some((player) => player.id === id && !player.forfeited),
+    );
+    if (eligibleQueue.length === 0) return finishGameByHighestScore(state, players, emitted, 'score_target');
+    const [nextPlayerId, ...restQueue] = eligibleQueue;
     const nextIndex = players.findIndex((p) => p.id === nextPlayerId);
     const nextPlayer = players[nextIndex]!;
     const updatedFinalRound: FinalRoundState = {
@@ -651,6 +655,18 @@ function handleKeepAndBank(
   return advanceTurn(state, updatedPlayers, state.finalRound, emitted);
 }
 
+function handleSkipTurn(state: GameState, playerId: string): DispatchResult {
+  if (state.status === 'finished') throw new GameError('INVALID_STATE', 'Game is already finished.');
+  const activePlayer = getActivePlayer(state);
+  if (activePlayer.id !== playerId || state.turn.playerId !== playerId) {
+    throw new GameError('UNAUTHORIZED_ACTION', 'Only the active player turn can be skipped.');
+  }
+  const emitted: GameEvent[] = [{
+    type: 'turn_skipped', turnNumber: state.turn.turnNumber, playerId, lostPoints: state.turn.turnScore,
+  }];
+  return advanceTurn(state, state.players, state.finalRound, emitted);
+}
+
 function handleForfeit(state: GameState, playerId: string): DispatchResult {
   if (state.status === 'finished') {
     throw new GameError('INVALID_STATE', 'Game is already finished.');
@@ -722,6 +738,9 @@ export function dispatch(
 
   if (action.type === 'FORFEIT') {
     return handleForfeit(state, actorPlayerId);
+  }
+  if (action.type === 'SKIP_TURN') {
+    return handleSkipTurn(state, actorPlayerId);
   }
 
   const activePlayer = getActivePlayer(state);
